@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const box = $('box'), sheet = $('sheet'), host = $('boardHost'), stage = $('stage'), panel = $('panel');
 let board = null, node = null, sel = null, tab = 'board', editing = null;
-let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false;
+let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false, dropDrag = null;
 const drawn = new Map(); // id -> { it, node }
 
 // ---- Storage: boards live in this browser (IndexedDB)
@@ -116,8 +116,22 @@ function fit() {
 }
 new ResizeObserver(fit).observe(stage);
 $('zfit').onclick = () => { fitted = true; fit(); };
-$('zin').onclick = () => { fitted = false; setZoom(zoom * 1.25); };
-$('zout').onclick = () => { fitted = false; setZoom(zoom / 1.25); };
+// Zoom so that board point [bx, by] sits at a place on the screen.
+function zoomTo(z, bx, by, cx, cy) {
+  fitted = false; setZoom(z);
+  const r = sheet.getBoundingClientRect();
+  stage.scrollLeft += r.left + bx * zoom - cx; stage.scrollTop += r.top + by * zoom - cy;
+}
+const zoomAt = (z, cx, cy) => zoomTo(z, ...spot({ clientX: cx, clientY: cy }), cx, cy);
+const zoomMiddle = k => { const r = stage.getBoundingClientRect(); zoomAt(zoom * k, r.left + stage.clientWidth / 2, r.top + stage.clientHeight / 2); };
+$('zin').onclick = () => zoomMiddle(1.25);
+$('zout').onclick = () => zoomMiddle(1 / 1.25);
+// Ctrl and the wheel, which is also what a trackpad pinch sends.
+stage.addEventListener('wheel', e => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  if (!dragging) zoomAt(zoom * Math.exp(-Math.max(-25, Math.min(25, e.deltaY * (e.deltaMode ? 16 : 1))) / 100), e.clientX, e.clientY);
+}, { passive: false });
 
 // ---- Moving, resizing, turning
 const spot = e => { const r = sheet.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
@@ -134,12 +148,13 @@ function track(e, move) {
     board = patched(base, sel, move(x, y, x - sx, y - sy, ev.shiftKey));
     draw();
   };
-  const stop = ev => {
-    if (ev.pointerId !== id) return;
+  const end = keep => {
     removeEventListener('pointermove', onMove); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
-    dragging = false;
-    if (live) { const next = board; board = base; change(next); }
+    dragging = false; dropDrag = null;
+    if (live) { const next = board; board = base; keep ? change(next) : draw(); }
   };
+  const stop = ev => { if (ev.pointerId === id) end(true); };
+  dropDrag = () => end(false);
   addEventListener('pointermove', onMove); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
 }
 
@@ -154,6 +169,43 @@ host.addEventListener('pointerdown', e => {
   track(e, (x, y, dx, dy) => ({ x: Math.min(board.w, Math.max(0, it.x + dx)), y: Math.min(board.h, Math.max(0, it.y + dy)) }));
 });
 stage.addEventListener('pointerdown', e => { if (e.target === stage) select(null); });
+
+// ---- Getting around when zoomed in: drag an empty spot, or use two fingers to move and zoom
+stage.addEventListener('pointerdown', e => {
+  if (e.button || e.target.closest('.it, #box') || (e.target === stage && e.pointerType === 'mouse')) return; // the mouse may be on a scrollbar
+  let x = e.clientX, y = e.clientY;
+  const onMove = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    if (!pinch) { stage.scrollLeft -= ev.clientX - x; stage.scrollTop -= ev.clientY - y; }
+    x = ev.clientX; y = ev.clientY;
+  };
+  const stop = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    removeEventListener('pointermove', onMove); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
+  };
+  addEventListener('pointermove', onMove); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+});
+const fingers = new Map(); // pointerId -> [x, y]
+let pinch = null;
+const spread = () => { const [[ax, ay], [bx, by]] = [...fingers.values()]; return [Math.hypot(ax - bx, ay - by) || 1, (ax + bx) / 2, (ay + by) / 2]; };
+stage.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  if (fingers.size < 2) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  else return e.stopPropagation();
+  if (fingers.size < 2) return;
+  e.stopPropagation(); // the second finger must not pick up a piece
+  dropDrag?.(); // and the first one lets go of what it had, where it was
+  const [d, x, y] = spread();
+  pinch = { d, zoom, at: spot({ clientX: x, clientY: y }) };
+}, true);
+addEventListener('pointermove', e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (!pinch) return;
+  const [d, x, y] = spread();
+  zoomTo(pinch.zoom * d / pinch.d, ...pinch.at, x, y);
+});
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (fingers.delete(e.pointerId)) pinch = null; });
 
 box.addEventListener('pointerdown', e => {
   const h = e.target.dataset.h, it = current();
@@ -373,10 +425,10 @@ const download = (blob, ext) => {
 $('backup').onclick = () => { stopEditing(); download(new Blob([JSON.stringify({ kind: 'vision-board', board })], { type: 'application/json' }), '.json'); };
 $('png').onclick = async () => {
   stopEditing();
-  const b = $('png'); b.disabled = true; b.textContent = 'Making image';
+  const b = $('png'), label = [...b.childNodes]; b.disabled = true; b.textContent = 'Making image';
   try { download(await boardToPng(board), '.png'); }
   catch (err) { console.error(err); toast('The image could not be made. Check your internet connection (fonts are needed) and try again.'); }
-  b.disabled = false; b.textContent = 'Save as image';
+  b.disabled = false; b.replaceChildren(...label);
 };
 addEventListener('keydown', e => {
   if (!board) return;

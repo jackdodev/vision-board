@@ -16,10 +16,11 @@ button.main:hover{background:#b93515}
 #name{flex:0 1 280px;min-width:80px;height:40px;border:1px solid transparent;border-radius:8px;padding:0 10px;font-weight:700;font-size:17px}
 #name:hover,#name:focus{border-color:var(--line)}
 #status{margin-right:auto;color:var(--soft);font-size:14px;white-space:nowrap}
+#top .short{display:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 #rail{grid-area:rail;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:6px;padding:10px 8px}
 #rail button{padding:0 4px;min-height:52px;border-color:transparent;font-size:14px}
 #rail button:hover,#rail button.on{background:#e8f0ed}
-#stage{grid-area:stage;overflow:auto;display:flex;padding:28px}
+#stage{grid-area:stage;touch-action:none;overflow:auto;display:flex;padding:28px}
 #sheet{position:relative;margin:auto;flex:none;box-shadow:0 12px 34px #00000073}
 #boardHost,#boardHost .board{position:absolute;inset:0 auto auto 0}
 #boardHost .board{touch-action:none}
@@ -61,7 +62,8 @@ button.main:hover{background:#b93515}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;border-radius:8px;max-width:90vw;z-index:9}
 @media(max-width:860px){
   #editor{grid-template:auto minmax(0,1fr) auto minmax(0,38dvh)/minmax(0,1fr);grid-template-areas:"top" "stage" "rail" "panel"}
-  #top{overflow-x:auto}#top button{flex:none}#name{flex:1 0 130px}#status{display:none}
+  #top{overflow-x:auto}#top button{flex:none}#name{flex:1 1 0;min-width:70px;text-overflow:ellipsis}#top .long{display:none}#top .short{display:block}#undo,#redo{padding:0 10px}#status{display:none}
   #rail{flex-direction:row;border:0;border-top:1px solid var(--line);padding:6px}#rail button{flex:1;min-height:44px}
   #stage{padding:16px}#panel{border-left:0;border-top:1px solid var(--line)}
 }
+@media(max-width:360px){#top{gap:4px;padding:8px}#top button{padding:0 9px}#name{min-width:56px;padding:0 6px}}

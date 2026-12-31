@@ -17,10 +17,10 @@
   <header id="top">
     <input id="name" aria-label="Board name" maxlength="60">
     <span id="status" role="status"></span>
-    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
-    <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><span class="long">Undo</span><svg class="short" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-4"/></svg></button>
+    <button id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><span class="long">Redo</span><svg class="short" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5l4 4-4 4M20 9H10a5 5 0 000 10h4"/></svg></button>
     <button id="backup" title="Download an editable copy of this board">Backup</button>
-    <button id="png" class="main">Save as image</button>
+    <button id="png" class="main">Save<span class="long"> as image</span></button>
   </header>
   <nav id="rail" aria-label="Add to board">
     <button data-add="pic">Pictures</button>
