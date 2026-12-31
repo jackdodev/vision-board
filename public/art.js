@@ -35,3 +35,5 @@ const SCENES = {
   city: sky('#1b2350', '#c4607c') + '<circle cx="300" cy="86" r="26" fill="#fdf0cf"/><path d="M0 230h50v-50h52v70h40V150h60v80h50v-70h64v60h84v180H0z" fill="#4a3b72"/><path d="M20 400V262h70V196h64v80h56V226h72v60h44v-46h60v160z" fill="#181a3d"/><g fill="#ffd36e">' + [[36, 284], [58, 284], [104, 220], [126, 220], [104, 252], [126, 288], [226, 250], [250, 250], [226, 286], [340, 268], [362, 300], [170, 300], [58, 330], [104, 330], [250, 330], [300, 316], [340, 340]].map(([x, y]) => `<rect x="${x}" y="${y}" width="11" height="15"/>`).join('') + '</g>',
 };
 const scene = k => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">${SCENES[k]}</svg>`);
+const SAMPLES = new Set(Object.keys(SCENES).map(scene));
+const isSample = it => it.type === 'pic' && SAMPLES.has(it.src);

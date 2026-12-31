@@ -45,6 +45,8 @@ button.main:hover{background:#b93515}
 #panel .row button{min-height:36px;padding:0 10px;font-size:14px;font-weight:500}
 .row button.on{background:var(--ink);border-color:var(--ink);color:#fff}
 .wide{width:100%}
+.wide+.wide{margin-top:8px}
+#panel .under{margin:8px 0 16px}
 .fonts{display:grid;gap:2px;max-height:210px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px}
 .fonts button{border-color:transparent;text-align:left;font-size:20px;font-weight:400;min-height:40px;padding:0 10px;white-space:nowrap;overflow:hidden}
 .fonts button.on{background:var(--ink);color:#fff}
