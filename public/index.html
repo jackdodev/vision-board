@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vision board</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231d5c4d'/%3E%3Crect x='7' y='6' width='18' height='21' fill='%23fff' transform='rotate(-7 16 16)'/%3E%3Crect x='10' y='9' width='12' height='11' fill='%23f2603c' transform='rotate(-7 16 16)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
+<link id="boardFonts" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Abril+Fatface&family=Anton&family=Black+Han+Sans&family=Bodoni+Moda:ital,wght@0,400..900;1,400..900&family=Caveat:wght@400..700&family=Cinzel:wght@400..900&family=Dancing+Script:wght@400..700&family=Gaegu:wght@400;700&family=Gowun+Batang:wght@400;700&family=Homemade+Apple&family=Montserrat:ital,wght@0,300..900;1,300..900&family=Nanum+Pen+Script&family=Pacifico&family=Permanent+Marker&family=Playfair+Display:ital,wght@0,400..900;1,400..900&family=Special+Elite&display=swap">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="board.css">
+</head>
+<body>
+<div id="editor" hidden>
+  <header id="top">
+    <input id="name" aria-label="Board name" maxlength="60">
+    <span id="status" role="status"></span>
+    <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
+    <button id="redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <button id="backup" title="Download an editable copy of this board">Backup</button>
+    <button id="png" class="main">Save as image</button>
+  </header>
+  <nav id="rail" aria-label="Add to board">
+    <button data-add="pic">Pictures</button>
+    <button data-add="text">Words</button>
+    <button data-add="mark">Stickers</button>
+    <button data-add="board">Board</button>
+  </nav>
+  <div id="stage">
+    <div id="sheet"><div id="boardHost"></div><div id="box" hidden></div></div>
+  </div>
+  <div id="zoom"><button id="zout" aria-label="Zoom out">−</button><button id="zfit">Fit</button><button id="zin" aria-label="Zoom in">+</button></div>
+  <aside id="panel" aria-label="Options"></aside>
+</div>
+<input id="file" type="file" accept="image/*" multiple hidden>
+<input id="copyFile" type="file" accept=".json,application/json" hidden>
+<div id="toast" role="alert" hidden></div>
+<script src="art.js"></script>
+<script src="templates.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

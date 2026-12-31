@@ -1,0 +1,467 @@
+{
+const $ = id => document.getElementById(id);
+const box = $('box'), sheet = $('sheet'), host = $('boardHost'), stage = $('stage'), panel = $('panel');
+let board = null, node = null, sel = null, tab = 'board', editing = null;
+let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false;
+const drawn = new Map(); // id -> { it, node }
+
+// ---- Storage: boards live in this browser (IndexedDB)
+const db = new Promise((ok, no) => {
+  const r = indexedDB.open('vision-board', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('boards', { keyPath: 'id' });
+  r.onsuccess = () => ok(r.result);
+  r.onerror = () => no(r.error);
+});
+db.catch(() => {});
+async function store(mode, fn) {
+  const t = (await db).transaction('boards', mode), r = fn(t.objectStore('boards'));
+  return new Promise((ok, no) => { t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); });
+}
+let timer = 0, unsaved = false;
+const tabs = new BroadcastChannel('vision-board');
+function saveSoon() { unsaved = true; $('status').textContent = 'Saving'; clearTimeout(timer); timer = setTimeout(save, 400); }
+async function save() {
+  clearTimeout(timer);
+  if (!board || !unsaved) return;
+  unsaved = false;
+  const b = board;
+  try { await store('readwrite', s => s.put({ ...b, updated: Date.now() })); tabs.postMessage('saved'); if (!unsaved) $('status').textContent = 'Saved in this browser'; }
+  catch { unsaved = true; $('status').textContent = 'Not saved'; toast('This browser could not save the board. Use Backup to keep a copy.'); }
+}
+addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+addEventListener('pagehide', save);
+
+let toastTimer = 0;
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 5000); }
+
+// ---- Changes. Boards are never edited in place, so undo just keeps the old ones.
+const current = () => board?.items.find(i => i.id === sel);
+const patched = (b, id, p) => ({ ...b, items: b.items.map(i => i.id === id ? { ...i, ...p } : i) });
+function change(next, key = '', fromPanel = false) {
+  if (next === board) return;
+  const t = Date.now();
+  if (!key || key !== lastKey || t - lastAt > 900) { past.push(board); if (past.length > 100) past.shift(); }
+  lastKey = key; lastAt = t; future = [];
+  board = next;
+  draw();
+  if (!fromPanel) drawPanel();
+  saveSoon();
+}
+const edit = (p, key, fromPanel) => sel && change(patched(board, sel, p), key && sel + key, fromPanel);
+function step(from, to) {
+  stopEditing();
+  if (!from.length) return;
+  to.push(board); board = from.pop(); lastKey = '';
+  if (!current()) sel = null;
+  $('name').value = board.name;
+  fit(); draw(); drawPanel(); saveSoon();
+}
+function add(...items) {
+  change({ ...board, items: [...board.items, ...items] });
+  select(items.at(-1).id);
+}
+function remove() { if (sel) { const id = sel; sel = null; change({ ...board, items: board.items.filter(i => i.id !== id) }); } }
+function duplicate() { const i = current(); if (i) add({ ...i, id: newId(), x: i.x + 30, y: i.y + 30 }); }
+function layer(where) {
+  const i = current(); if (!i) return;
+  const list = board.items.filter(x => x !== i), at = board.items.indexOf(i);
+  list.splice({ front: list.length, back: 0, up: at + 1, down: Math.max(0, at - 1) }[where], 0, i);
+  change({ ...board, items: list });
+}
+function select(id) { if (id === sel) return; stopEditing(); sel = id; lastKey = ''; drawBox(); drawPanel(); }
+
+// ---- Drawing
+function draw() {
+  paintBoard(node, board);
+  const keep = new Set();
+  let prev = null;
+  for (const it of board.items) {
+    keep.add(it.id);
+    let d = drawn.get(it.id);
+    if (!d || d.it !== it) {
+      const o = d?.it, moved = o && Object.keys({ ...o, ...it }).every(k => o[k] === it[k] || k === 'x' || k === 'y' || k === 'r');
+      if (moved) { placeItem(d.node, it); d.it = it; }
+      else { const n = drawItem(it); d?.node.replaceWith(n); d = { it, node: n }; drawn.set(it.id, d); }
+    }
+    if ((prev ? prev.nextSibling : node.firstChild) !== d.node) node.insertBefore(d.node, prev ? prev.nextSibling : node.firstChild);
+    prev = d.node;
+  }
+  for (const [id, d] of drawn) if (!keep.has(id)) { d.node.remove(); drawn.delete(id); }
+  $('undo').disabled = !past.length; $('redo').disabled = !future.length;
+  drawBox();
+}
+const sizeOf = it => { const n = drawn.get(it.id).node; return [n.offsetWidth, n.offsetHeight]; };
+function drawBox() {
+  const it = current();
+  box.hidden = !it || !!editing;
+  if (!it) return;
+  const [w, h] = sizeOf(it);
+  box.style.cssText = `left:${it.x * zoom}px;top:${it.y * zoom}px;width:${w * zoom}px;height:${h * zoom}px;transform:translate(-50%,-50%) rotate(${it.r}deg)`;
+  const hs = ['nw', 'ne', 'sw', 'se', 'rot', ...(it.type !== 'text' ? ['n', 's', 'e', 'w'] : it.dir === 'across' ? ['e', 'w'] : [])];
+  if (box.dataset.hs !== hs.join()) {
+    box.dataset.hs = hs.join();
+    box.replaceChildren(...hs.map(k => { const i = el('i'); i.dataset.h = k; return i; }));
+  }
+}
+function setZoom(z) {
+  zoom = Math.min(3, Math.max(.1, z));
+  sheet.style.width = board.w * zoom + 'px'; sheet.style.height = board.h * zoom + 'px';
+  node.style.transform = `scale(${zoom})`;
+  drawBox();
+}
+function fit() {
+  if (!board || !fitted) return board && setZoom(zoom);
+  const cs = getComputedStyle(stage), pad = parseFloat(cs.paddingLeft) * 2;
+  setZoom(Math.min((stage.clientWidth - pad) / board.w, (stage.clientHeight - pad) / board.h));
+}
+new ResizeObserver(fit).observe(stage);
+$('zfit').onclick = () => { fitted = true; fit(); };
+$('zin').onclick = () => { fitted = false; setZoom(zoom * 1.25); };
+$('zout').onclick = () => { fitted = false; setZoom(zoom / 1.25); };
+
+// ---- Moving, resizing, turning
+const spot = e => { const r = sheet.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
+const turn = (x, y, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [x * c - y * s, x * s + y * c]; };
+
+function track(e, move) {
+  const base = board, [sx, sy] = spot(e), id = e.pointerId;
+  let live = false;
+  const onMove = ev => {
+    if (ev.pointerId !== id) return;
+    const [x, y] = spot(ev);
+    if (!live && Math.hypot(x - sx, y - sy) * zoom < 4) return;
+    live = dragging = true;
+    board = patched(base, sel, move(x, y, x - sx, y - sy, ev.shiftKey));
+    draw();
+  };
+  const stop = ev => {
+    if (ev.pointerId !== id) return;
+    removeEventListener('pointermove', onMove); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
+    dragging = false;
+    if (live) { const next = board; board = base; change(next); }
+  };
+  addEventListener('pointermove', onMove); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+}
+
+host.addEventListener('pointerdown', e => {
+  if (dragging || e.button) return;
+  const n = e.target.closest('.it');
+  if (n && n.dataset.id === editing) return;
+  if (document.activeElement !== document.body) document.activeElement.blur();
+  if (!n) return select(null);
+  select(n.dataset.id);
+  const it = current();
+  track(e, (x, y, dx, dy) => ({ x: Math.min(board.w, Math.max(0, it.x + dx)), y: Math.min(board.h, Math.max(0, it.y + dy)) }));
+});
+stage.addEventListener('pointerdown', e => { if (e.target === stage) select(null); });
+
+box.addEventListener('pointerdown', e => {
+  const h = e.target.dataset.h, it = current();
+  if (!h || !it || dragging) return;
+  e.preventDefault();
+  if (h === 'rot') return track(e, (x, y, dx, dy, shift) => {
+    let r = Math.atan2(y - it.y, x - it.x) * 180 / Math.PI - 90;
+    r = ((r + 540) % 360) - 180;
+    if (shift) r = Math.round(r / 15) * 15; else if (Math.abs(r - Math.round(r / 90) * 90) < 3) r = Math.round(r / 90) * 90;
+    return { r: Math.round(r) };
+  });
+  const [w, hh] = sizeOf(it), sx = /e/.test(h) ? 1 : /w/.test(h) ? -1 : 0, sy = /s/.test(h) ? 1 : /n/.test(h) ? -1 : 0;
+  const words = it.type === 'text';
+  track(e, (x, y, dx, dy, shift) => {
+    const [lx, ly] = turn(dx, dy, -it.r);
+    let nw = Math.max(20, w + lx * sx), nh = Math.max(20, hh + ly * sy), p;
+    if (sx && sy && (words || !shift)) {
+      // Corners keep the shape; hold Shift to stretch a picture freely.
+      let k = Math.max(.05, ((w + lx * sx) * w + (hh + ly * sy) * hh) / (w * w + hh * hh));
+      if (words) k = Math.min(600, Math.max(8, it.size * k)) / it.size; else k = Math.max(k, 20 / Math.min(w, hh));
+      nw = w * k; nh = hh * k;
+      p = words ? { size: it.size * k, gap: it.gap * k, w: it.w && it.w * k } : { w: nw, h: nh };
+    } else if (words) { nh = hh; p = { w: nw }; }
+    else p = { w: nw, h: nh };
+    const [cx, cy] = turn((nw - w) / 2 * sx, (nh - hh) / 2 * sy, it.r); // the opposite side stays put
+    return { ...p, x: it.x + cx, y: it.y + cy };
+  });
+});
+
+// ---- Typing on the board
+host.addEventListener('dblclick', () => {
+  const it = current();
+  if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
+  if (it?.type === 'text') startEditing();
+});
+function startEditing() {
+  const it = current();
+  if (it.style === 'cutout' || it.dir === 'curve') { const t = panel.querySelector('textarea'); t.focus(); t.select(); return; }
+  const n = drawn.get(it.id).node, w = n.querySelector('.hi') || n.querySelector('.words');
+  editing = it.id;
+  n.classList.add('editing');
+  w.contentEditable = 'plaintext-only';
+  w.focus();
+  getSelection().selectAllChildren(w);
+  w.onblur = stopEditing;
+  drawBox();
+}
+function stopEditing() {
+  if (!editing) return;
+  const id = editing, d = drawn.get(id);
+  const w = d.node.querySelector('[contenteditable]');
+  editing = null;
+  w.onblur = null;
+  const t = w.innerText.replace(/\n$/, '');
+  drawn.set(id, { ...d, it: null }); // force a clean redraw
+  const it = board.items.find(i => i.id === id);
+  if (!t.trim()) { if (sel === id) sel = null; change({ ...board, items: board.items.filter(i => i !== it) }); }
+  else if (t !== it.text) change(patched(board, id, { text: t }));
+  else draw();
+}
+
+// ---- Pictures
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const iw = img.naturalWidth || 800, ih = img.naturalHeight || 800, k = Math.min(1, 1800 / Math.max(iw, ih));
+    const c = el('canvas');
+    c.width = Math.round(iw * k); c.height = Math.round(ih * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return { src: c.toDataURL('image/webp', .88), ratio: iw / ih };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function addPictures(files, at) {
+  const target = replaceId, home = board.id;
+  replaceId = null;
+  const made = [];
+  let failed = 0;
+  for (const f of files) {
+    try {
+      const { src, ratio } = await shrink(f);
+      if (target) { if (board?.id === home) change(patched(board, target, { src, px: 50, py: 50, zoom: 1 })); return; }
+      const n = made.length, w = Math.sqrt(110000 * ratio);
+      made.push(pic('sea', (at?.[0] ?? board.w / 2) + n * 40, (at?.[1] ?? board.h / 2) + n * 40, w, w / ratio, 0, { src }));
+    } catch { failed++; }
+  }
+  if (made.length && board?.id === home) add(...made);
+  if (failed) toast(`${failed} file${failed > 1 ? 's' : ''} could not be opened as a picture. Try JPG, PNG or WebP.`);
+}
+$('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPictures(f); };
+$('file').oncancel = () => replaceId = null;
+const choose = () => { replaceId = null; $('file').multiple = true; $('file').click(); };
+for (const t of ['dragenter', 'dragover']) $('editor').addEventListener(t, e => { e.preventDefault(); sheet.classList.add('drop'); });
+$('editor').addEventListener('dragleave', e => { if (!e.relatedTarget) sheet.classList.remove('drop'); });
+$('editor').addEventListener('drop', e => {
+  e.preventDefault(); sheet.classList.remove('drop');
+  const f = [...e.dataTransfer.files], [x, y] = spot(e);
+  replaceId = null;
+  if (f.length) addPictures(f, [Math.min(board.w, Math.max(0, x)), Math.min(board.h, Math.max(0, y))]);
+  else toast('Save that picture to your computer first, then drop the file here.');
+});
+const typing = () => editing || /^(TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.matches('input:not([type=range],[type=color])');
+addEventListener('paste', e => {
+  if (!board || typing()) return;
+  const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')), t = e.clipboardData.getData('text/plain').trim();
+  replaceId = null;
+  if (f.length) addPictures(f); else if (t) add(text(t, board.w / 2, board.h / 2, 48, t.length > 30 ? { w: 600 } : {}));
+});
+
+// ---- Options panel
+const COLORS = ['#1f1d1a', '#ffffff', '#c8321f', '#f2603c', '#f4b01e', '#ffe27a', '#4b8e63', '#143c36', '#1f6f8b', '#8bb8f0', '#f2a7b5', '#ead2a8'];
+const head = t => el('h3', '', [t]);
+const button = (label, fn, cls) => { const b = el('button', cls, [label]); b.onclick = fn; return b; };
+function choice(label, options, value, pickFn) {
+  const row = el('div', 'row', Object.entries(options).map(([k, name]) => { const b = button(name, () => pickFn(k), k === value ? 'on' : ''); b.setAttribute('aria-pressed', k === value); return b; }));
+  return [head(label), row];
+}
+function color(label, value, fn) {
+  const more = el('input'); more.type = 'color'; more.value = value; more.setAttribute('aria-label', label + ', any colour');
+  const row = el('div', 'sw', COLORS.map(c => { const b = button('', () => fn(c, false), c === value ? 'on' : ''); b.style.background = c; b.setAttribute('aria-label', `${label} ${c}`); return b; }));
+  more.oninput = () => fn(more.value, true);
+  row.append(more);
+  return [head(label), row];
+}
+function slider(label, value, min, max, st, fn) {
+  const i = el('input'), o = el('output', '', [String(Math.round(value * 100) / 100)]);
+  Object.assign(i, { type: 'range', min, max, step: st }); i.value = value;
+  i.oninput = () => { o.textContent = i.value; fn(+i.value); };
+  return el('label', 'slide', [label, i, o]);
+}
+function field(tag, label, value, fn) {
+  const f = el(tag); if (tag === 'input') f.type = 'text';
+  f.value = value; f.setAttribute('aria-label', label); f.oninput = () => fn(f.value);
+  return f;
+}
+function fontList(value, fn) {
+  return el('div', 'fonts', FONTS.map(f => { const b = button(/Gowun|Han Sans|Nanum|Gaegu/.test(f) ? f + ' 한글' : f, () => fn(f), f === value ? 'on' : ''); b.style.fontFamily = `"${f}"`; return b; }));
+}
+function common() {
+  return [head('Arrange'), el('div', 'row', [button('To front', () => layer('front')), button('Forward', () => layer('up')), button('Backward', () => layer('down')), button('To back', () => layer('back'))]),
+    head('Piece'), el('div', 'row', [button('Duplicate', duplicate), button('Delete', remove)])];
+}
+const live = key => v => edit({ [key]: v }, key, true);
+
+function picPanel(it) {
+  return [el('h2', '', ['Picture']), button('Replace picture', () => { replaceId = it.id; $('file').multiple = false; $('file').click(); }, 'main wide'),
+    ...choice('Frame', { none: 'None', polaroid: 'Polaroid', white: 'White edge', torn: 'Torn', round: 'Rounded', circle: 'Circle', arch: 'Arch' }, it.frame, k => edit({ frame: k })),
+    ...(it.frame === 'polaroid' ? [head('Caption'), field('input', 'Caption', it.cap, live('cap')), head('Caption font'), fontList(it.capFont, f => edit({ capFont: f }))] : []),
+    ...choice('Held by', { none: 'Nothing', tape: 'Tape', pin: 'Pin', clip: 'Paper clip' }, it.fix, k => edit({ fix: k })),
+    ...(it.fix === 'tape' || it.fix === 'pin' ? color('Tape or pin colour', it.fixColor, (c, l) => edit({ fixColor: c }, 'fixColor', l)) : []),
+    ...choice('Look', { none: 'Original', bw: 'Black & white', warm: 'Warm', faded: 'Faded', vivid: 'Vivid' }, it.look, k => edit({ look: k })),
+    ...choice('Shadow', { on: 'On', off: 'Off' }, it.shadow ? 'on' : 'off', k => edit({ shadow: k === 'on' })),
+    head('Crop and angle'), slider('Zoom', it.zoom, 1, 4, .05, live('zoom')), slider('Left–right', it.px, 0, 100, 1, live('px')), slider('Up–down', it.py, 0, 100, 1, live('py')), slider('Angle', it.r, -180, 180, 1, live('r')),
+    ...common()];
+}
+function textPanel(it) {
+  const curve = it.dir === 'curve';
+  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, live('text')),
+    ...choice('Direction', { across: 'Across', up: 'Up', down: 'Down', stack: 'Stacked', curve: 'Curved' }, it.dir, k => edit({ dir: k })),
+    ...(curve ? [slider('Bend', it.curve, -100, 100, 1, live('curve'))] : []),
+    ...choice('Written on', { none: 'Nothing', label: 'Label', hi: 'Highlighter', note: 'Sticky note', torn: 'Torn paper', ...(curve ? {} : { cutout: 'Cut-out letters' }) }, it.style, k => edit({ style: k })),
+    ...(it.style === 'cutout' && !curve ? [] : [
+      head('Font'), fontList(it.font, f => edit({ font: f })),
+      head('Weight and shape'), el('div', 'row', [['bold', 'Bold', !ONE_WEIGHT.has(it.font)], ['italic', 'Italic', HAS_ITALIC.has(it.font)], ['outline', 'Outline', true]].map(([k, n, ok]) => { const b = button(n, () => edit({ [k]: !it[k] }), it[k] && ok ? 'on' : ''); b.disabled = !ok; b.setAttribute('aria-pressed', !!it[k]); return b; })),
+      ...color('Colour', it.color, (c, l) => edit({ color: c }, 'color', l)),
+      ...(['none', 'cutout'].includes(it.style) ? [] : color('Paper colour', it.back, (c, l) => edit({ back: c }, 'back', l)))]),
+    ...(curve ? [] : choice('Line up', { left: 'Left', center: 'Centre', right: 'Right' }, it.align, k => edit({ align: k }))),
+    head('Size and spacing'), slider('Size', it.size, 8, 400, 1, live('size')), slider('Letters', it.gap, -10, 60, 1, live('gap')),
+    ...(curve ? [] : [slider('Lines', it.line, .7, 2.5, .05, live('line'))]), slider('Angle', it.r, -180, 180, 1, live('r')),
+    ...common()];
+}
+function markPanel(it) {
+  return [el('h2', '', ['Sticker']), ...color('Colour', it.color, (c, l) => edit({ color: c }, 'color', l)), head('Angle'), slider('Angle', it.r, -180, 180, 1, live('r')), ...common()];
+}
+function addPanel() {
+  const cx = board.w / 2, cy = board.h / 2;
+  if (tab === 'text') return [el('h2', '', ['Add words']), el('p', '', ['Click one, then double-click it on the board to type.']),
+    el('div', 'row', [['Headline', 'Your headline', 100, {}], ['Handwritten', 'a little note', 64, { font: 'Caveat', bold: true }], ['Typewriter label', 'my goal', 40, { font: 'Special Elite', style: 'label' }], ['Sticky note', 'remember\nthis', 44, { font: 'Nanum Pen Script', style: 'note' }], ['Torn paper', 'one day', 60, { font: 'Special Elite', style: 'torn', back: '#ead2a8' }], ['Cut-out letters', 'DREAM BIG', 90, { style: 'cutout' }], ['Sideways', 'GO FURTHER', 110, { font: 'Anton', dir: 'up' }], ['Curved', 'good things are coming', 54, { font: 'Dancing Script', bold: true, dir: 'curve' }], ['Outline', YEAR, 170, { font: 'Abril Fatface', outline: true }], ['Highlighter', 'say yes first', 50, { font: 'Montserrat', bold: true, style: 'hi' }]].map(([n, t, s, m]) => button(n, () => add(text(t, cx, cy, s, m)))))];
+  if (tab === 'mark') return [el('h2', '', ['Add a sticker']), el('div', 'pics', Object.keys(STICKERS).map(k => { const c = { star: '#f4b01e', sun: '#f4b01e', leaf: '#4b8e63', flower: '#f08bab', plane: '#1f6f8b' }[k] || '#c8321f'; const b = button('', () => add(mark(k, cx, cy, 160, 160, c))); b.innerHTML = stickerSvg(k); b.style.color = c; b.setAttribute('aria-label', k); return b; }))];
+  if (tab === 'pic') return [el('h2', '', ['Add pictures']), button('Choose pictures', choose, 'main wide'), el('p', '', []), el('p', '', ['You can also drop files on the board, or copy a picture and press Ctrl+V.'])];
+  const size = Object.keys(SIZES).find(k => SIZES[k][0] === board.w && SIZES[k][1] === board.h);
+  return [el('h2', '', ['Board']), el('p', '', ['Click a piece to change it. Double-click a picture to swap in your own, or words to retype them.']),
+    ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
+    ...choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k })),
+    ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => {
+      const [w, h] = SIZES[k];
+      change({ ...board, w, h, items: board.items.map(i => ({ ...i, x: i.x * w / board.w, y: i.y * h / board.h })) });
+      fitted = true; fit();
+    }), head(''), el('p', '', ['Changing the shape keeps every piece the same size and spreads them out again.']),
+    head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })])];
+}
+let panelFor = '';
+function drawPanel() {
+  if (!board) return;
+  const it = current(), key = it ? it.id : tab, top = panelFor === key ? panel.scrollTop : 0;
+  const list = panelFor === key ? panel.querySelector('.fonts')?.scrollTop : null;
+  panelFor = key;
+  panel.replaceChildren(...(it ? { pic: picPanel, text: textPanel, mark: markPanel }[it.type](it) : addPanel()));
+  panel.scrollTop = top;
+  const f = panel.querySelector('.fonts');
+  if (f) { const on = f.querySelector('.on'); f.scrollTop = list ?? (on ? on.offsetTop - f.offsetTop - 60 : 0); }
+  for (const b of $('rail').children) b.classList.toggle('on', !it && b.dataset.add === tab);
+}
+$('rail').onclick = e => { const t = e.target.dataset.add; if (t) { tab = t; select(null); drawPanel(); } };
+
+// ---- Top bar and keys
+$('undo').onclick = () => step(past, future);
+$('redo').onclick = () => step(future, past);
+$('name').oninput = e => change({ ...board, name: e.target.value }, 'name', true);
+const download = (blob, ext) => {
+  const a = el('a'); a.href = URL.createObjectURL(blob);
+  a.download = (board.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'vision board') + ext;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('backup').onclick = () => { stopEditing(); download(new Blob([JSON.stringify({ kind: 'vision-board', board })], { type: 'application/json' }), '.json'); };
+$('png').onclick = async () => {
+  stopEditing();
+  const b = $('png'); b.disabled = true; b.textContent = 'Making image';
+  try { download(await boardToPng(board), '.png'); }
+  catch (err) { console.error(err); toast('The image could not be made. Check your internet connection (fonts are needed) and try again.'); }
+  b.disabled = false; b.textContent = 'Save as image';
+};
+addEventListener('keydown', e => {
+  if (!board) return;
+  if (e.key === 'Escape') { if (editing) stopEditing(); else select(null); return; }
+  if (typing()) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? step(future, past) : step(past, future); }
+  else if (mod && k === 'y') { e.preventDefault(); step(future, past); }
+  else if (mod && k === 'd') { e.preventDefault(); duplicate(); }
+  else if (mod || !current()) return;
+  else if (k === 'delete' || k === 'backspace') { e.preventDefault(); remove(); }
+  else if (k === ']') layer('up');
+  else if (k === '[') layer('down');
+  else if (k.startsWith('arrow') && document.activeElement.type !== 'range') {
+    e.preventDefault();
+    const d = e.shiftKey ? 20 : 2, it = current();
+    edit({ x: it.x + (k === 'arrowright' ? d : k === 'arrowleft' ? -d : 0), y: it.y + (k === 'arrowdown' ? d : k === 'arrowup' ? -d : 0) }, 'move');
+  }
+});
+
+// ---- The one board
+function open(b) {
+  board = b; past = []; future = []; sel = null; tab = 'board'; fitted = true; lastKey = ''; unsaved = false;
+  drawn.clear();
+  node = el('div'); host.replaceChildren(node);
+  $('editor').hidden = false;
+  $('name').value = b.name; $('status').textContent = '';
+  draw(); fit(); drawPanel();
+}
+// A backup may come from anywhere, so keep only known fields of the right kind.
+function clean(d) {
+  const b = d?.board;
+  if (d?.kind !== 'vision-board' || !Array.isArray(b?.items)) throw new Error('not a backup');
+  const num = (v, a, z, or) => Number.isFinite(v) ? Math.min(z, Math.max(a, v)) : or;
+  const hex = (v, or) => /^#[0-9a-f]{6}$/i.test(v) ? v : or;
+  const like = (v, base) => {
+    const o = { ...base };
+    for (const k in base) if (typeof v[k] === typeof base[k] && k !== 'id') o[k] = v[k];
+    for (const k of ['color', 'back', 'fixColor']) if (k in o) o[k] = hex(o[k], base[k]);
+    for (const k of ['frame', 'fix', 'look', 'dir', 'style']) if (k in o && !/^[a-z]+$/.test(o[k])) o[k] = base[k];
+    for (const k of ['font', 'capFont']) if (k in o && !FONTS.includes(o[k])) o[k] = base[k];
+    for (const k in o) if (typeof o[k] === 'number' && !Number.isFinite(o[k])) o[k] = base[k];
+    return o;
+  };
+  const items = b.items.filter(v => v && typeof v === 'object').map(v => {
+    if (v.type === 'text') return { ...like(v, text('', 0, 0, 40)), w: num(v.w, 20, 5000, null) };
+    if (v.type === 'mark') return like(v, mark('star', 0, 0, 100, 100, '#c8321f'));
+    const p = like(v, pic('sea', 0, 0, 300, 300));
+    return p.src.startsWith('data:image/') ? p : { ...p, src: scene('sea') };
+  });
+  return { id: board.id, name: String(b.name || 'Vision board').slice(0, 60), w: num(b.w, 200, 4000, 1600), h: num(b.h, 200, 4000, 1000), bg: hex(b.bg, '#ffffff'), pattern: /^[a-z]+$/.test(b.pattern) ? b.pattern : 'plain', items };
+}
+$('copyFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  try {
+    const b = clean(JSON.parse(await f.text()));
+    stopEditing(); sel = null; change(b);
+    $('name').value = b.name; fitted = true; fit();
+    toast('Backup opened. Undo brings back the board you had.');
+  } catch { toast('That file is not a vision board backup.'); }
+};
+// Curved words are measured, so draw again once their fonts have arrived.
+document.fonts.addEventListener('loadingdone', () => { if (board && !editing && !dragging) { for (const [id, d] of drawn) if (d.it?.dir === 'curve') drawn.set(id, { ...d, it: null }); draw(); }});
+
+async function load() {
+  let b = null;
+  try {
+    b = await store('readonly', s => s.get('main'));
+    if (!b) {
+      // Earlier versions kept several boards: carry on with the newest scrapbook one. The others stay stored, unused.
+      const old = (await store('readonly', s => s.getAll())).sort((x, y) => y.updated - x.updated);
+      b = { ...(old.find(o => o.items.some(i => i.style === 'cutout')) || starterBoard()), id: 'main' };
+      open(b); saveSoon();
+      return;
+    }
+  } catch {
+    // Not saved under 'main', so a board that could not be read is never overwritten.
+    open({ ...starterBoard(), id: newId() });
+    toast('This browser could not open your saved board. Use Backup to keep your work.');
+    return;
+  }
+  open(b);
+  $('status').textContent = 'Saved in this browser';
+}
+// A second tab picks up what was saved in the first, instead of overwriting it later.
+tabs.onmessage = () => { if (board && !unsaved && !editing && !dragging) load(); };
+load();
+}
