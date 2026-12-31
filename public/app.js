@@ -136,6 +136,25 @@ stage.addEventListener('wheel', e => {
   if (!dragging) zoomAt(zoom * Math.exp(-Math.max(-25, Math.min(25, e.deltaY * (e.deltaMode ? 16 : 1))) / 100), e.clientX, e.clientY);
 }, { passive: false });
 
+// ---- Changing the shape: pieces spread out, and those that were whole stay whole
+function reshape(w, h) {
+  if (w === board.w && h === board.h) return;
+  const edge = 14, scale = (w / board.w) ** .45; // a little smaller on a narrow board, and back again on a wide one
+  const items = board.items.map(it => {
+    const a = it.r * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), [iw, ih] = sizeOf(it);
+    const tall = iw * s + ih * c, wide = iw * c + ih * s; // the room it takes when turned
+    const whole = it.x >= wide / 2 && it.x <= board.w - wide / 2 && it.y >= tall / 2 && it.y <= board.h - tall / 2;
+    const x = it.x * w / board.w, y = it.y * h / board.h;
+    const k = whole ? Math.min(scale, (w - edge * 2) / wide, (h - edge * 2) / tall) : scale;
+    const size = it.type === 'text' ? { size: it.size * k, gap: it.gap * k, w: it.w && it.w * k } : { w: it.w * k, h: it.h * k };
+    if (!whole) return { ...it, ...size, x, y }; // hung over the edge on purpose
+    const keep = (v, half, max) => Math.min(max - half, Math.max(half, v));
+    return { ...it, ...size, x: keep(x, wide * k / 2 + edge, w), y: keep(y, tall * k / 2 + edge, h) };
+  });
+  change({ ...board, w, h, items });
+  fitted = true; fit();
+}
+
 // ---- Moving, resizing, turning
 const spot = e => { const r = sheet.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
 const turn = (x, y, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [x * c - y * s, x * s + y * c]; };
@@ -418,11 +437,7 @@ function addPanel() {
   return [el('h2', '', ['Board']), el('p', '', ['Click a piece to change it. Double-click a picture to swap in your own, or words to retype them.']),
     ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
     ...choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k })),
-    ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => {
-      const [w, h] = SIZES[k];
-      change({ ...board, w, h, items: board.items.map(i => ({ ...i, x: i.x * w / board.w, y: i.y * h / board.h })) });
-      fitted = true; fit();
-    }), head(''), el('p', '', ['Changing the shape keeps every piece the same size and spreads them out again.']),
+    ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => reshape(...SIZES[k])), head(''), el('p', '', ['Changing the shape spreads the pieces out again and keeps them on the board. They get a little smaller on a narrow one.']),
     head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })])];
 }
 let panelFor = '';
