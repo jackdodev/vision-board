@@ -24,7 +24,8 @@ async function save() {
   clearTimeout(timer);
   if (!board || !unsaved) return;
   unsaved = false;
-  const b = board;
+  const t = editing && typed(); // words still being typed are saved too
+  const b = t?.trim() ? patched(board, editing, { text: t }) : board;
   try { await store('readwrite', s => s.put({ ...b, updated: Date.now() })); tabs.postMessage('saved'); if (!unsaved) $('status').textContent = 'Saved in this browser'; }
   catch { unsaved = true; $('status').textContent = 'Not saved'; toast('This browser could not save the board. Use Backup to keep a copy.'); }
 }
@@ -61,7 +62,9 @@ function add(...items) {
   select(items.at(-1).id);
 }
 function remove() { if (sel) { const id = sel; sel = null; change({ ...board, items: board.items.filter(i => i.id !== id) }); } }
-function duplicate() { const i = current(); if (i) add({ ...i, id: newId(), x: i.x + 30, y: i.y + 30 }); }
+const within = (v, max) => Math.min(max, Math.max(0, v)); // the middle of a piece stays on the board, so it can't get lost
+const beside = (v, max) => within(v + 30 > max ? v - 30 : v + 30, max);
+function duplicate() { const i = current(); if (i) add({ ...i, id: newId(), x: beside(i.x, board.w), y: beside(i.y, board.h) }); }
 function layer(where) {
   const i = current(); if (!i) return;
   const list = board.items.filter(x => x !== i), at = board.items.indexOf(i);
@@ -151,7 +154,7 @@ host.addEventListener('pointerdown', e => {
   if (!n) return select(null);
   select(n.dataset.id);
   const it = current();
-  track(e, (x, y, dx, dy) => ({ x: Math.min(board.w, Math.max(0, it.x + dx)), y: Math.min(board.h, Math.max(0, it.y + dy)) }));
+  track(e, (x, y, dx, dy) => ({ x: within(it.x + dx, board.w), y: within(it.y + dy, board.h) }));
 });
 stage.addEventListener('pointerdown', e => { if (e.target === stage) select(null); });
 
@@ -185,6 +188,7 @@ box.addEventListener('pointerdown', e => {
 
 // ---- Typing on the board
 host.addEventListener('dblclick', () => {
+  if (editing) return; // a double-click while typing selects a word, as usual
   const it = current();
   if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
   if (it?.type === 'text') startEditing();
@@ -199,20 +203,25 @@ function startEditing() {
   w.focus();
   getSelection().selectAllChildren(w);
   w.onblur = stopEditing;
+  w.oninput = saveSoon;
   drawBox();
 }
+const typed = () => drawn.get(editing).node.querySelector('[contenteditable]').innerText.replace(/\n$/, '');
 function stopEditing() {
   if (!editing) return;
   const id = editing, d = drawn.get(id);
-  const w = d.node.querySelector('[contenteditable]');
+  const t = typed();
   editing = null;
-  w.onblur = null;
-  const t = w.innerText.replace(/\n$/, '');
+  d.node.querySelector('[contenteditable]').onblur = null;
   drawn.set(id, { ...d, it: null }); // force a clean redraw
   const it = board.items.find(i => i.id === id);
   if (!t.trim()) { if (sel === id) sel = null; change({ ...board, items: board.items.filter(i => i !== it) }); }
-  else if (t !== it.text) change(patched(board, id, { text: t }));
-  else draw();
+  else if (t !== it.text) {
+    // Typing often ends with a click in the panel. Rebuilding the panel here would swallow that click.
+    change(patched(board, id, { text: t }), '', true);
+    const f = panel.querySelector('textarea');
+    if (f) f.value = t;
+  } else { draw(); saveSoon(); }
 }
 
 // ---- Pictures
@@ -234,12 +243,14 @@ async function addPictures(files, at) {
   replaceId = null;
   const made = [];
   let failed = 0;
+  // Each picture lands a little further along, starting again from the other side at the edge.
+  const along = (from, by, max) => by && from + by > max - 80 ? 80 + (from + by - 80) % (max - 160) : from + by;
   for (const f of files) {
     try {
       const { src, ratio } = await shrink(f);
       if (target) { if (board?.id === home) change(patched(board, target, { src, px: 50, py: 50, zoom: 1 })); return; }
       const n = made.length, w = Math.sqrt(110000 * ratio);
-      made.push(pic('sea', (at?.[0] ?? board.w / 2) + n * 40, (at?.[1] ?? board.h / 2) + n * 40, w, w / ratio, 0, { src }));
+      made.push(pic('sea', along(at?.[0] ?? board.w / 2, n * 46, board.w), along(at?.[1] ?? board.h / 2, n * 40, board.h), w, w / ratio, 0, { src }));
     } catch { failed++; }
   }
   if (made.length && board?.id === home) add(...made);
@@ -393,7 +404,7 @@ addEventListener('keydown', e => {
   else if (k.startsWith('arrow') && document.activeElement.type !== 'range') {
     e.preventDefault();
     const d = e.shiftKey ? 20 : 2, it = current();
-    edit({ x: it.x + (k === 'arrowright' ? d : k === 'arrowleft' ? -d : 0), y: it.y + (k === 'arrowdown' ? d : k === 'arrowup' ? -d : 0) }, 'move');
+    edit({ x: within(it.x + (k === 'arrowright' ? d : k === 'arrowleft' ? -d : 0), board.w), y: within(it.y + (k === 'arrowdown' ? d : k === 'arrowup' ? -d : 0), board.h) }, 'move');
   }
 });
 
@@ -412,8 +423,12 @@ function clean(d) {
   if (d?.kind !== 'vision-board' || !Array.isArray(b?.items)) throw new Error('not a backup');
   const num = (v, a, z, or) => Number.isFinite(v) ? Math.min(z, Math.max(a, v)) : or;
   const hex = (v, or) => /^#[0-9a-f]{6}$/i.test(v) ? v : or;
+  const ids = new Set();
   const like = (v, base) => {
     const o = { ...base };
+    // Torn edges and cut-out letters are drawn from the id, so keep it.
+    if (/^[a-z0-9]{1,40}$/i.test(v.id) && !ids.has(v.id)) o.id = v.id;
+    ids.add(o.id);
     for (const k in base) if (typeof v[k] === typeof base[k] && k !== 'id') o[k] = v[k];
     for (const k of ['color', 'back', 'fixColor']) if (k in o) o[k] = hex(o[k], base[k]);
     for (const k of ['frame', 'fix', 'look', 'dir', 'style']) if (k in o && !/^[a-z]+$/.test(o[k])) o[k] = base[k];
