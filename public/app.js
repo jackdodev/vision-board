@@ -238,7 +238,8 @@ async function shrink(file) {
     return { src: c.toDataURL('image/webp', .88), ratio: iw / ih };
   } finally { URL.revokeObjectURL(url); }
 }
-async function addPictures(files, at) {
+// Pictures go into the given sample pieces first, keeping their frame and place. The rest become new pieces.
+async function addPictures(files, at, samples = []) {
   const target = replaceId, home = board.id;
   replaceId = null;
   const made = [];
@@ -253,19 +254,28 @@ async function addPictures(files, at) {
       made.push(pic('sea', along(at?.[0] ?? board.w / 2, n * 46, board.w), along(at?.[1] ?? board.h / 2, n * 40, board.h), w, w / ratio, 0, { src }));
     } catch { failed++; }
   }
-  if (made.length && board?.id === home) add(...made);
+  if (made.length && board?.id === home) {
+    const into = new Map(board.items.filter(i => samples.includes(i.id)).map((i, n) => [i.id, made[n]]).filter(([, p]) => p));
+    const rest = made.slice(into.size);
+    if (into.size) change({ ...board, items: [...board.items.map(i => into.has(i.id) ? { ...i, src: into.get(i.id).src, px: 50, py: 50, zoom: 1 } : i), ...rest] });
+    else add(...rest);
+    if (into.size && rest.length) select(rest.at(-1).id);
+  }
   if (failed) toast(`${failed} file${failed > 1 ? 's' : ''} could not be opened as a picture. Try JPG, PNG or WebP.`);
 }
-$('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPictures(f); };
+let fillSamples = false;
+const sampleIds = () => board.items.filter(isSample).map(i => i.id);
+$('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPictures(f, null, fillSamples && !replaceId ? sampleIds() : []); };
 $('file').oncancel = () => replaceId = null;
-const choose = () => { replaceId = null; $('file').multiple = true; $('file').click(); };
+const choose = fill => { replaceId = null; fillSamples = fill; $('file').multiple = true; $('file').click(); };
 for (const t of ['dragenter', 'dragover']) $('editor').addEventListener(t, e => { e.preventDefault(); sheet.classList.add('drop'); });
 $('editor').addEventListener('dragleave', e => { if (!e.relatedTarget) sheet.classList.remove('drop'); });
 $('editor').addEventListener('drop', e => {
   e.preventDefault(); sheet.classList.remove('drop');
   const f = [...e.dataTransfer.files], [x, y] = spot(e);
   replaceId = null;
-  if (f.length) addPictures(f, [Math.min(board.w, Math.max(0, x)), Math.min(board.h, Math.max(0, y))]);
+  const on = board.items.find(i => i.id === e.target.closest('.it')?.dataset.id);
+  if (f.length) addPictures(f, [Math.min(board.w, Math.max(0, x)), Math.min(board.h, Math.max(0, y))], on && isSample(on) ? [on.id] : []);
   else toast('Save that picture to your computer first, then drop the file here.');
 });
 const typing = () => editing || /^(TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.matches('input:not([type=range],[type=color])');
@@ -346,7 +356,12 @@ function addPanel() {
   if (tab === 'text') return [el('h2', '', ['Add words']), el('p', '', ['Click one, then double-click it on the board to type.']),
     el('div', 'row', [['Headline', 'Your headline', 100, {}], ['Handwritten', 'a little note', 64, { font: 'Caveat', bold: true }], ['Typewriter label', 'my goal', 40, { font: 'Special Elite', style: 'label' }], ['Sticky note', 'remember\nthis', 44, { font: 'Nanum Pen Script', style: 'note' }], ['Torn paper', 'one day', 60, { font: 'Special Elite', style: 'torn', back: '#ead2a8' }], ['Cut-out letters', 'DREAM BIG', 90, { style: 'cutout' }], ['Sideways', 'GO FURTHER', 110, { font: 'Anton', dir: 'up' }], ['Curved', 'good things are coming', 54, { font: 'Dancing Script', bold: true, dir: 'curve' }], ['Outline', YEAR, 170, { font: 'Abril Fatface', outline: true }], ['Highlighter', 'say yes first', 50, { font: 'Montserrat', bold: true, style: 'hi' }]].map(([n, t, s, m]) => button(n, () => add(text(t, cx, cy, s, m)))))];
   if (tab === 'mark') return [el('h2', '', ['Add a sticker']), el('div', 'pics', Object.keys(STICKERS).map(k => { const c = { star: '#f4b01e', sun: '#f4b01e', leaf: '#4b8e63', flower: '#f08bab', plane: '#1f6f8b' }[k] || '#c8321f'; const b = button('', () => add(mark(k, cx, cy, 160, 160, c))); b.innerHTML = stickerSvg(k); b.style.color = c; b.setAttribute('aria-label', k); return b; }))];
-  if (tab === 'pic') return [el('h2', '', ['Add pictures']), button('Choose pictures', choose, 'main wide'), el('p', '', []), el('p', '', ['You can also drop files on the board, or copy a picture and press Ctrl+V.'])];
+  const samples = tab === 'pic' ? sampleIds() : [], left = `${samples.length} sample picture${samples.length > 1 ? 's' : ''}`;
+  if (tab === 'pic') return [el('h2', '', ['Add pictures']),
+    ...(samples.length ? [button('Swap in my pictures', () => choose(true), 'main wide'), el('p', 'under', [`Choose several at once. They take the place of the ${left} and keep the frames. Extra ones are added to the board.`])] : []),
+    button(samples.length ? 'Add as new pieces' : 'Choose pictures', () => choose(false), samples.length ? 'wide' : 'main wide'),
+    ...(samples.length ? [button(`Remove the ${left}`, () => { change({ ...board, items: board.items.filter(i => !isSample(i)) }); toast('Samples removed. Undo brings them back.'); }, 'wide')] : []),
+    el('p', '', []), el('p', '', [samples.length ? 'You can also drop a file on a sample to swap it, drop files anywhere else to add them, or copy a picture and press Ctrl+V.' : 'You can also drop files on the board, or copy a picture and press Ctrl+V.'])];
   const size = Object.keys(SIZES).find(k => SIZES[k][0] === board.w && SIZES[k][1] === board.h);
   return [el('h2', '', ['Board']), el('p', '', ['Click a piece to change it. Double-click a picture to swap in your own, or words to retype them.']),
     ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
