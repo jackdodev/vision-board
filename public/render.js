@@ -182,7 +182,8 @@ async function boardToPng(b, scale = 2) {
   const style = el('style');
   style.textContent = fonts + css;
   const wrap = el('div', '', [style, node]);
-  const xml = new XMLSerializer().serializeToString(wrap);
+  // Pasted words can hold invisible characters that XML doesn't allow.
+  const xml = new XMLSerializer().serializeToString(wrap).replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${b.w * scale}" height="${b.h * scale}" viewBox="0 0 ${b.w} ${b.h}"><foreignObject width="${b.w}" height="${b.h}">${xml}</foreignObject></svg>`;
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
