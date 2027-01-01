@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const box = $('box'), sheet = $('sheet'), host = $('boardHost'), stage = $('stage'), panel = $('panel');
 let board = null, node = null, sel = null, tab = 'board', editing = null;
-let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false, dropDrag = null;
+let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false, dropDrag = null, framing = null; // framing: the piece whose picture is being moved inside its frame
 const drawn = new Map(); // id -> { it, node }
 
 // ---- Storage: boards live in this browser (IndexedDB)
@@ -96,8 +96,8 @@ function draw() {
     keep.add(it.id);
     let d = drawn.get(it.id);
     if (!d || d.it !== it) {
-      const o = d?.it, moved = o && Object.keys({ ...o, ...it }).every(k => o[k] === it[k] || k === 'x' || k === 'y' || k === 'r');
-      if (moved) { placeItem(d.node, it); d.it = it; }
+      const o = d?.it, moved = o && Object.keys({ ...o, ...it }).every(k => o[k] === it[k] || ['x', 'y', 'r', 'px', 'py', 'zoom'].includes(k));
+      if (moved) { placeItem(d.node, it); if (it.type === 'pic') placePhoto(d.node.querySelector('img'), it); d.it = it; }
       else { const n = drawItem(it); d?.node.replaceWith(n); d = { it, node: n }; drawn.set(it.id, d); }
     }
     if ((prev ? prev.nextSibling : node.firstChild) !== d.node) node.insertBefore(d.node, prev ? prev.nextSibling : node.firstChild);
@@ -277,6 +277,31 @@ box.addEventListener('pointerdown', e => {
   });
 });
 
+// ---- Moving a picture inside its frame
+// Only what the frame hides can be moved into view: that much picture is left over on each side.
+function leftover(it) {
+  const img = drawn.get(it.id).node.querySelector('img'), fw = img.offsetWidth, fh = img.offsetHeight;
+  const k = Math.max(fw / (img.naturalWidth || fw), fh / (img.naturalHeight || fh)) * it.zoom;
+  return [(img.naturalWidth || fw) * k - fw, (img.naturalHeight || fh) * k - fh];
+}
+function moveInside(e, it) {
+  const [ox, oy] = leftover(it);
+  if (ox < 1 && oy < 1) return toast('The whole picture is showing. Zoom in to move it.');
+  const go = (from, by, over) => over < 1 ? from : Math.min(100, Math.max(0, from - by / over * 100));
+  track(e, (x, y, dx, dy) => { const [lx, ly] = turn(dx, dy, -it.r); return { px: go(it.px, lx, ox), py: go(it.py, ly, oy) }; });
+}
+function setFraming(on) { framing = on ? sel : null; drawPanel(); }
+// These come before the usual handlers, which would move the piece or swap the picture.
+const inFrame = e => framing && e.target.closest('.it')?.dataset.id === framing;
+host.addEventListener('pointerdown', e => {
+  if (!inFrame(e) || dragging || e.button) return;
+  e.stopImmediatePropagation();
+  document.activeElement.blur();
+  moveInside(e, current());
+}, true);
+host.addEventListener('dblclick', e => { if (inFrame(e)) { e.stopImmediatePropagation(); setFraming(false); } }, true);
+addEventListener('keydown', e => { if (framing && e.key === 'Escape') { e.stopImmediatePropagation(); setFraming(false); } });
+
 // ---- Typing on the board
 for (const on of [host, box]) on.addEventListener('dblclick', e => {
   if (e.target.dataset.h) return;
@@ -416,7 +441,9 @@ function common() {
 const live = key => v => edit({ [key]: v }, key, true);
 
 function picPanel(it) {
-  return [el('h2', '', ['Picture']), button('Replace picture', () => { replaceId = it.id; $('file').multiple = false; $('file').click(); }, 'main wide'),
+  return [el('h2', '', ['Picture']), button('Replace picture', () => { replaceId = it.id; $('file').multiple = false; $('file').click(); }, framing ? 'wide' : 'main wide'),
+    button(framing ? 'Done' : 'Move picture in frame', () => setFraming(!framing), framing ? 'main wide' : 'wide'),
+    ...(framing ? [el('p', 'under', ['Drag the picture on the board, or use the arrow keys. Zoom is further down.'])] : []),
     ...choice('Frame', { none: 'None', polaroid: 'Polaroid', white: 'White edge', torn: 'Torn', round: 'Rounded', circle: 'Circle', arch: 'Arch' }, it.frame, k => edit({ frame: k })),
     ...(it.frame === 'polaroid' ? [head('Caption'), field('input', 'Caption', it.cap, live('cap')), head('Caption font'), fontList(it.capFont, f => edit({ capFont: f }))] : []),
     ...choice('Held by', { none: 'Nothing', tape: 'Tape', pin: 'Pin', clip: 'Paper clip' }, it.fix, k => edit({ fix: k })),
@@ -465,6 +492,8 @@ function addPanel() {
 let panelFor = '';
 function drawPanel() {
   if (!board) return;
+  if (framing !== sel) framing = null; // picking another piece ends it
+  for (const e of [box, host]) e.classList.toggle('framing', !!framing);
   const it = current(), key = it ? it.id : tab, top = panelFor === key ? panel.scrollTop : 0;
   const from = panelFor === key && panel.contains(document.activeElement) ? document.activeElement : null; // so the keyboard can carry on
   const list = panelFor === key ? panel.querySelector('.fonts')?.scrollTop : null;
@@ -511,6 +540,10 @@ addEventListener('keydown', e => {
   else if (k.startsWith('arrow') && document.activeElement.type !== 'range') {
     e.preventDefault();
     const d = e.shiftKey ? 20 : 2, it = current();
+    if (framing) {
+      const go = (v, less, more) => Math.min(100, Math.max(0, v + (k === less ? -1 : k === more ? 1 : 0) * d));
+      return edit({ px: go(it.px, 'arrowright', 'arrowleft'), py: go(it.py, 'arrowdown', 'arrowup') }, 'inside');
+    }
     edit({ x: within(it.x + (k === 'arrowright' ? d : k === 'arrowleft' ? -d : 0), board.w), y: within(it.y + (k === 'arrowdown' ? d : k === 'arrowup' ? -d : 0), board.h) }, 'move');
   }
 });

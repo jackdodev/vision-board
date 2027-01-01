@@ -36,6 +36,9 @@ button.main:hover{background:#b93515}
 #box i[data-h=e]{left:100%;top:50%;cursor:ew-resize;border-radius:4px}#box i[data-h=w]{left:0;top:50%;cursor:ew-resize;border-radius:4px}
 #box i[data-h=n]{left:50%;top:0;cursor:ns-resize;border-radius:4px}#box i[data-h=s]{left:50%;top:100%;cursor:ns-resize;border-radius:4px}
 #box i[data-h=rot]{left:50%;top:calc(100% + 34px);cursor:grab;background:var(--pick)}
+#box.framing{border-style:dashed;outline:2px dashed #fff;pointer-events:none}
+#box.framing i{display:none}
+#boardHost.framing .it{cursor:grab}
 #zoom{grid-area:stage;align-self:end;justify-self:end;margin:12px;display:flex;gap:4px;z-index:2}
 #panel{grid-area:panel;background:#fff;border-left:1px solid var(--line);overflow:auto;padding:16px}
 #panel h2{font-size:18px;margin:0 0 12px}
