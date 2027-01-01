@@ -10,4 +10,4 @@ A browser editor for one vision board. The site opens straight on it. No build s
 - `public/app.js` editing, storage, options panel
 - `public/board.css` look of everything on the board (also embedded in the export)
 
-The board is saved in the browser's IndexedDB. Fonts come from Google Fonts, so the first load and the export need internet.
+The board is saved in the browser's IndexedDB. Fonts come from Google Fonts, so the first visit needs internet. After that `public/sw.js` keeps a copy of the site and the fonts you have used, and the board opens and exports offline.
