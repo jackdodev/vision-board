@@ -91,6 +91,10 @@ function drawWords(node, it) {
   node.append(box);
 }
 
+function placePhoto(img, it) {
+  img.style.objectPosition = img.style.transformOrigin = `${it.px}% ${it.py}%`;
+  img.style.transform = `scale(${it.zoom})`;
+}
 function drawPicture(node, it) {
   node.classList.add('f-' + it.frame, 'x-' + it.look);
   node.style.setProperty('--pad', Math.min(it.w, it.h) * .05 + 'px');
@@ -99,8 +103,7 @@ function drawPicture(node, it) {
   img.alt = it.cap || '';
   img.draggable = false;
   img.src = it.src;
-  img.style.objectPosition = img.style.transformOrigin = `${it.px}% ${it.py}%`;
-  img.style.transform = `scale(${it.zoom})`;
+  placePhoto(img, it);
   const photo = el('div', 'photo', [img]), paper = el('div', 'paper', [photo]);
   if (it.frame === 'torn') paper.style.clipPath = tornEdge(it.id);
   if (it.frame === 'polaroid') {
