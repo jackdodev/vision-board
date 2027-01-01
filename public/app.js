@@ -62,6 +62,14 @@ function add(...items) {
   select(items.at(-1).id);
 }
 function remove() { if (sel) { const id = sel; sel = null; change({ ...board, items: board.items.filter(i => i.id !== id) }); } }
+// New pieces go to the middle of what is on screen, a step aside if one is already exactly there.
+function middle() {
+  const r = stage.getBoundingClientRect(), b = sheet.getBoundingClientRect();
+  const mid = (from, to, a, z) => (Math.max(from, a) + Math.min(to, z)) / 2;
+  let [x, y] = spot({ clientX: mid(r.left, r.right, b.left, b.right), clientY: mid(r.top, r.bottom, b.top, b.bottom) }).map(Math.round);
+  for (let n = 0; n < 50 && board.items.some(i => i.x === x && i.y === y); n++) { x = (x + 30) % board.w; y = (y + 30) % board.h; }
+  return [x, y];
+}
 const within = (v, max) => Math.min(max, Math.max(0, v)); // the middle of a piece stays on the board, so it can't get lost
 const beside = (v, max) => within(v + 30 > max ? v - 30 : v + 30, max);
 function duplicate() { const i = current(); if (i) add({ ...i, id: newId(), x: beside(i.x, board.w), y: beside(i.y, board.h) }); }
@@ -71,7 +79,13 @@ function layer(where) {
   list.splice({ front: list.length, back: 0, up: at + 1, down: Math.max(0, at - 1) }[where], 0, i);
   change({ ...board, items: list });
 }
-function select(id) { if (id === sel) return; stopEditing(); sel = id; lastKey = ''; drawBox(); drawPanel(); }
+function select(id) {
+  if (id === sel) return;
+  stopEditing();
+  const was = current();
+  if (was?.type === 'text' && !was.text.trim()) { sel = null; change({ ...board, items: board.items.filter(i => i !== was) }); } // no invisible pieces
+  sel = id; lastKey = ''; drawBox(); drawPanel();
+}
 
 // ---- Drawing
 function draw() {
@@ -98,9 +112,11 @@ function drawBox() {
   const it = current();
   box.hidden = !it || !!editing;
   if (!it) return;
-  const [w, h] = sizeOf(it);
-  box.style.cssText = `left:${it.x * zoom}px;top:${it.y * zoom}px;width:${w * zoom}px;height:${h * zoom}px;transform:translate(-50%,-50%) rotate(${it.r}deg)`;
-  const hs = ['nw', 'ne', 'sw', 'se', 'rot', ...(it.type !== 'text' ? ['n', 's', 'e', 'w'] : it.dir === 'across' ? ['e', 'w'] : [])];
+  // A tiny piece gets a roomier box without side handles, so there is somewhere to hold it.
+  const [w, h] = sizeOf(it).map(v => v * zoom), small = Math.min(w, h) < 64, room = v => small ? Math.max(64, v) : v;
+  box.classList.toggle('small', small);
+  box.style.cssText = `left:${it.x * zoom}px;top:${it.y * zoom}px;width:${room(w)}px;height:${room(h)}px;transform:translate(-50%,-50%) rotate(${it.r}deg)`;
+  const hs = ['nw', 'ne', 'sw', 'se', 'rot', ...(small ? [] : it.type !== 'text' ? ['n', 's', 'e', 'w'] : it.dir === 'across' ? ['e', 'w'] : [])];
   if (box.dataset.hs !== hs.join()) {
     box.dataset.hs = hs.join();
     box.replaceChildren(...hs.map(k => { const i = el('i'); i.dataset.h = k; return i; }));
@@ -187,9 +203,12 @@ host.addEventListener('pointerdown', e => {
   if (document.activeElement !== document.body) document.activeElement.blur();
   if (!n) return select(null);
   select(n.dataset.id);
+  move(e);
+});
+function move(e) {
   const it = current();
   track(e, (x, y, dx, dy) => ({ x: within(it.x + dx, board.w), y: within(it.y + dy, board.h) }));
-});
+}
 stage.addEventListener('pointerdown', e => { if (e.target === stage) select(null); });
 
 // ---- Getting around when zoomed in: drag an empty spot, or use two fingers to move and zoom
@@ -231,8 +250,9 @@ for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (f
 
 box.addEventListener('pointerdown', e => {
   const h = e.target.dataset.h, it = current();
-  if (!h || !it || dragging) return;
+  if (!it || dragging || e.button) return;
   e.preventDefault();
+  if (!h) { document.activeElement.blur(); return move(e); }
   if (h === 'rot') return track(e, (x, y, dx, dy, shift) => {
     let r = Math.atan2(y - it.y, x - it.x) * 180 / Math.PI - 90;
     r = ((r + 540) % 360) - 180;
@@ -258,7 +278,8 @@ box.addEventListener('pointerdown', e => {
 });
 
 // ---- Typing on the board
-host.addEventListener('dblclick', () => {
+for (const on of [host, box]) on.addEventListener('dblclick', e => {
+  if (e.target.dataset.h) return;
   if (editing) return; // a double-click while typing selects a word, as usual
   const it = current();
   if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
@@ -313,16 +334,17 @@ async function shrink(file) {
 async function addPictures(files, at, samples = []) {
   const target = replaceId, home = board.id;
   replaceId = null;
-  const made = [];
-  let failed = 0;
+  const made = [], start = at || middle();
+  let failed = 0, done = 0;
   // Each picture lands a little further along, starting again from the other side at the edge.
   const along = (from, by, max) => by && from + by > max - 80 ? 80 + (from + by - 80) % (max - 160) : from + by;
   for (const f of files) {
+    if (files.length > 1) toast(`Adding picture ${++done} of ${files.length}`);
     try {
       const { src, ratio } = await shrink(f);
       if (target) { if (board?.id === home) change(patched(board, target, { src, px: 50, py: 50, zoom: 1 })); return; }
       const n = made.length, w = Math.sqrt(110000 * ratio);
-      made.push(pic('sea', along(at?.[0] ?? board.w / 2, n * 46, board.w), along(at?.[1] ?? board.h / 2, n * 40, board.h), w, w / ratio, 0, { src }));
+      made.push(pic('sea', along(start[0], n * 46, board.w), along(start[1], n * 40, board.h), w, w / ratio, 0, { src }));
     } catch { failed++; }
   }
   if (made.length && board?.id === home) {
@@ -332,6 +354,7 @@ async function addPictures(files, at, samples = []) {
     else add(...rest);
     if (into.size && rest.length) select(rest.at(-1).id);
   }
+  if (done) $('toast').hidden = true;
   if (failed) toast(`${failed} file${failed > 1 ? 's' : ''} could not be opened as a picture. Try JPG, PNG or WebP.`);
 }
 let fillSamples = false;
@@ -354,7 +377,7 @@ addEventListener('paste', e => {
   if (!board || typing()) return;
   const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')), t = e.clipboardData.getData('text/plain').trim();
   replaceId = null;
-  if (f.length) addPictures(f); else if (t) add(text(t, board.w / 2, board.h / 2, 48, t.length > 30 ? { w: 600 } : {}));
+  if (f.length) addPictures(f); else if (t) add(text(t, ...middle(), 48, t.length > 30 ? { w: 600 } : {}));
 });
 
 // ---- Options panel
@@ -423,10 +446,9 @@ function markPanel(it) {
   return [el('h2', '', ['Sticker']), ...color('Colour', it.color, (c, l) => edit({ color: c }, 'color', l)), head('Angle'), slider('Angle', it.r, -180, 180, 1, live('r')), ...common()];
 }
 function addPanel() {
-  const cx = board.w / 2, cy = board.h / 2;
   if (tab === 'text') return [el('h2', '', ['Add words']), el('p', '', ['Click one, then double-click it on the board to type.']),
-    el('div', 'row', [['Headline', 'Your headline', 100, {}], ['Handwritten', 'a little note', 64, { font: 'Caveat', bold: true }], ['Typewriter label', 'my goal', 40, { font: 'Special Elite', style: 'label' }], ['Sticky note', 'remember\nthis', 44, { font: 'Nanum Pen Script', style: 'note' }], ['Torn paper', 'one day', 60, { font: 'Special Elite', style: 'torn', back: '#ead2a8' }], ['Cut-out letters', 'DREAM BIG', 90, { style: 'cutout' }], ['Sideways', 'GO FURTHER', 110, { font: 'Anton', dir: 'up' }], ['Curved', 'good things are coming', 54, { font: 'Dancing Script', bold: true, dir: 'curve' }], ['Outline', YEAR, 170, { font: 'Abril Fatface', outline: true }], ['Highlighter', 'say yes first', 50, { font: 'Montserrat', bold: true, style: 'hi' }]].map(([n, t, s, m]) => button(n, () => add(text(t, cx, cy, s, m)))))];
-  if (tab === 'mark') return [el('h2', '', ['Add a sticker']), el('div', 'pics', Object.keys(STICKERS).map(k => { const c = { star: '#f4b01e', sun: '#f4b01e', leaf: '#4b8e63', flower: '#f08bab', plane: '#1f6f8b' }[k] || '#c8321f'; const b = button('', () => add(mark(k, cx, cy, 160, 160, c))); b.innerHTML = stickerSvg(k); b.style.color = c; b.setAttribute('aria-label', k); return b; }))];
+    el('div', 'row', [['Headline', 'Your headline', 100, {}], ['Handwritten', 'a little note', 64, { font: 'Caveat', bold: true }], ['Typewriter label', 'my goal', 40, { font: 'Special Elite', style: 'label' }], ['Sticky note', 'remember\nthis', 44, { font: 'Nanum Pen Script', style: 'note' }], ['Torn paper', 'one day', 60, { font: 'Special Elite', style: 'torn', back: '#ead2a8' }], ['Cut-out letters', 'DREAM BIG', 90, { style: 'cutout' }], ['Sideways', 'GO FURTHER', 110, { font: 'Anton', dir: 'up' }], ['Curved', 'good things are coming', 54, { font: 'Dancing Script', bold: true, dir: 'curve' }], ['Outline', YEAR, 170, { font: 'Abril Fatface', outline: true }], ['Highlighter', 'say yes first', 50, { font: 'Montserrat', bold: true, style: 'hi' }]].map(([n, t, s, m]) => button(n, () => add(text(t, ...middle(), s, m)))))];
+  if (tab === 'mark') return [el('h2', '', ['Add a sticker']), el('div', 'pics', Object.keys(STICKERS).map(k => { const c = { star: '#f4b01e', sun: '#f4b01e', leaf: '#4b8e63', flower: '#f08bab', plane: '#1f6f8b' }[k] || '#c8321f'; const b = button('', () => add(mark(k, ...middle(), 160, 160, c))); b.innerHTML = stickerSvg(k); b.style.color = c; b.setAttribute('aria-label', k); return b; }))];
   const samples = tab === 'pic' ? sampleIds() : [], left = `${samples.length} sample picture${samples.length > 1 ? 's' : ''}`;
   if (tab === 'pic') return [el('h2', '', ['Add pictures']),
     ...(samples.length ? [button('Swap in my pictures', () => choose(true), 'main wide'), el('p', 'under', [`Choose several at once. They take the place of the ${left} and keep the frames. Extra ones are added to the board.`])] : []),
@@ -444,9 +466,12 @@ let panelFor = '';
 function drawPanel() {
   if (!board) return;
   const it = current(), key = it ? it.id : tab, top = panelFor === key ? panel.scrollTop : 0;
+  const from = panelFor === key && panel.contains(document.activeElement) ? document.activeElement : null; // so the keyboard can carry on
   const list = panelFor === key ? panel.querySelector('.fonts')?.scrollTop : null;
   panelFor = key;
   panel.replaceChildren(...(it ? { pic: picPanel, text: textPanel, mark: markPanel }[it.type](it) : addPanel()));
+  const name = n => n.tagName + (n.getAttribute('aria-label') || n.textContent);
+  if (from) [...panel.querySelectorAll('button,input,textarea')].find(n => name(n) === name(from))?.focus({ preventScroll: true });
   panel.scrollTop = top;
   const f = panel.querySelector('.fonts');
   if (f) { const on = f.querySelector('.on'); f.scrollTop = list ?? (on ? on.offsetTop - f.offsetTop - 60 : 0); }
@@ -559,6 +584,16 @@ async function load() {
   $('status').textContent = 'Saved in this browser';
 }
 // A second tab picks up what was saved in the first, instead of overwriting it later.
-tabs.onmessage = () => { if (board && !unsaved && !editing && !dragging) load(); };
+tabs.onmessage = async () => {
+  const idle = () => board && !unsaved && !editing && !dragging;
+  if (!idle()) return;
+  const b = await store('readonly', s => s.get(board.id)).catch(() => null);
+  if (!b || !idle()) return;
+  if (lastKey !== 'tab') past.push(board);
+  lastKey = 'tab'; future = []; board = b;
+  if (!current()) sel = null;
+  $('name').value = b.name;
+  fit(); draw(); drawPanel();
+};
 load();
 }
