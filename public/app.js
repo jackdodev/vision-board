@@ -171,6 +171,40 @@ function reshape(w, h) {
   fitted = true; fit();
 }
 
+// ---- View: only the board. It has its own address, #view, so the phone's back button leaves it and it can be bookmarked.
+let viewing = false, cameFromEditor = false, quietTimer = 0;
+// The way back shows when you move or tap, and then leaves the board alone.
+function wake() {
+  if (!viewing) return;
+  $('leave').classList.remove('quiet');
+  clearTimeout(quietTimer); quietTimer = setTimeout(() => $('leave').classList.add('quiet'), 2500);
+}
+for (const t of ['pointermove', 'pointerup', 'keydown']) addEventListener(t, wake);
+function setView(on) {
+  if (on === viewing || !board) return;
+  if (on) { select(null); save(); }
+  viewing = on;
+  $('editor').classList.toggle('viewing', on);
+  $('leave').hidden = !on;
+  wake();
+  fitted = true; fit();
+  if (!on && document.fullscreenElement) document.exitFullscreen();
+  (on ? $('leave') : $('view')).focus({ preventScroll: true });
+}
+function leaveView() {
+  if (!viewing) return;
+  if (cameFromEditor) history.back(); else { history.replaceState(null, '', location.pathname); setView(false); }
+}
+const followAddress = () => { const on = location.hash === '#view'; if (!on) cameFromEditor = false; setView(on); };
+addEventListener('hashchange', followAddress);
+$('view').onclick = () => {
+  stopEditing();
+  cameFromEditor = true; location.hash = 'view';
+  document.documentElement.requestFullscreen?.().catch(() => {}); // not every phone has it; the view works without
+};
+$('leave').onclick = leaveView;
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) leaveView(); }); // Escape in full screen only reaches the browser
+
 // ---- Moving, resizing, turning
 const spot = e => { const r = sheet.getBoundingClientRect(); return [(e.clientX - r.left) / zoom, (e.clientY - r.top) / zoom]; };
 const turn = (x, y, deg) => { const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a); return [x * c - y * s, x * s + y * c]; };
@@ -387,10 +421,11 @@ const sampleIds = () => board.items.filter(isSample).map(i => i.id);
 $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPictures(f, null, fillSamples && !replaceId ? sampleIds() : []); };
 $('file').oncancel = () => replaceId = null;
 const choose = fill => { replaceId = null; fillSamples = fill; $('file').multiple = true; $('file').click(); };
-for (const t of ['dragenter', 'dragover']) $('editor').addEventListener(t, e => { e.preventDefault(); sheet.classList.add('drop'); });
+for (const t of ['dragenter', 'dragover']) $('editor').addEventListener(t, e => { e.preventDefault(); if (!viewing) sheet.classList.add('drop'); });
 $('editor').addEventListener('dragleave', e => { if (!e.relatedTarget) sheet.classList.remove('drop'); });
 $('editor').addEventListener('drop', e => {
   e.preventDefault(); sheet.classList.remove('drop');
+  if (viewing) return;
   const f = [...e.dataTransfer.files], [x, y] = spot(e);
   replaceId = null;
   const on = board.items.find(i => i.id === e.target.closest('.it')?.dataset.id);
@@ -399,7 +434,7 @@ $('editor').addEventListener('drop', e => {
 });
 const typing = () => editing || /^(TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.matches('input:not([type=range],[type=color])');
 addEventListener('paste', e => {
-  if (!board || typing()) return;
+  if (!board || viewing || typing()) return;
   const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')), t = e.clipboardData.getData('text/plain').trim();
   replaceId = null;
   if (f.length) addPictures(f); else if (t) add(text(t, ...middle(), 48, t.length > 30 ? { w: 600 } : {}));
@@ -527,6 +562,7 @@ $('png').onclick = async () => {
 };
 addEventListener('keydown', e => {
   if (!board) return;
+  if (viewing) { if (e.key === 'Escape') leaveView(); return; }
   if (e.key === 'Escape') { if (editing) stopEditing(); else select(null); return; }
   if (typing()) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
@@ -556,6 +592,7 @@ function open(b) {
   $('editor').hidden = false;
   $('name').value = b.name; $('status').textContent = '';
   draw(); fit(); drawPanel();
+  followAddress();
 }
 // A backup may come from anywhere, so keep only known fields of the right kind.
 function clean(d) {

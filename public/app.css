@@ -40,6 +40,11 @@ button.main:hover{background:#b93515}
 #box.framing i{display:none}
 #boardHost.framing .it{cursor:grab}
 #zoom{grid-area:stage;align-self:end;justify-self:end;margin:12px;display:flex;gap:4px;z-index:2}
+#leave{position:fixed;right:12px;top:12px;z-index:3;transition:opacity .3s}
+#leave.quiet:not(:focus-visible){opacity:0;pointer-events:none}
+#editor.viewing{grid-template:minmax(0,1fr)/minmax(0,1fr);grid-template-areas:"stage"}
+.viewing #top,.viewing #rail,.viewing #panel,.viewing #zoom{display:none}
+.viewing #boardHost .it{pointer-events:none}
 #panel{grid-area:panel;background:#fff;border-left:1px solid var(--line);overflow:auto;padding:16px}
 #panel h2{font-size:18px;margin:0 0 12px}
 #panel h3{font-size:14px;margin:18px 0 6px;font-weight:600;color:var(--soft)}
@@ -70,6 +75,6 @@ button.main:hover{background:#b93515}
   #editor{grid-template:auto minmax(0,1fr) auto minmax(0,38dvh)/minmax(0,1fr);grid-template-areas:"top" "stage" "rail" "panel"}
   #top{overflow-x:auto}#top button{flex:none}#name{flex:1 1 0;min-width:70px;text-overflow:ellipsis}#top .long{display:none}#top .short{display:block}#undo,#redo{padding:0 10px}#status{display:none}
   #rail{flex-direction:row;border:0;border-top:1px solid var(--line);padding:6px}#rail button{flex:1;min-height:44px}
-  #stage{padding:16px}#panel{border-left:0;border-top:1px solid var(--line)}
+  #stage{padding:16px}.viewing #stage{padding:8px}#leave{top:auto;bottom:16px;right:50%;transform:translateX(50%)}#panel{border-left:0;border-top:1px solid var(--line)}
 }
 @media(max-width:360px){#top{gap:4px;padding:8px}#top button{padding:0 9px}#name{min-width:56px;padding:0 6px}}
