@@ -522,7 +522,7 @@ function addPanel() {
     ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
     ...choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k })),
     ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => reshape(...SIZES[k])), head(''), el('p', '', ['Changing the shape spreads the pieces out again and keeps them on the board. They get a little smaller on a narrow one.']),
-    head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })])];
+    head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })]), ...installPart()];
 }
 let panelFor = '';
 function drawPanel() {
@@ -652,6 +652,27 @@ async function load() {
   }
   open(b);
   $('status').textContent = 'Saved in this browser';
+}
+// ---- Installing, and opening without internet
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+let askInstall = null;
+function installPart() {
+  if (installed) return [];
+  const how = askInstall ? [button('Install', async () => { const ask = askInstall; askInstall = null; await ask.prompt(); drawPanel(); })]
+    : [el('p', '', ['On a phone, choose Add to Home Screen in the browser menu (on iPhone, under Share).'])];
+  return [head('Keep it on your home screen'), ...how, el('p', 'under', ['It opens like an app, also without internet. If it starts with the sample board, open a backup of yours there.'])];
+}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); askInstall = e; if (!sel && tab === 'board') drawPanel(); });
+addEventListener('appinstalled', () => { askInstall = null; navigator.storage?.persist?.(); drawPanel(); });
+if (installed) navigator.storage?.persist?.(); // ask the browser not to clear the board when space runs low
+if (navigator.serviceWorker) {
+  // Once the worker listens, ask for the fonts again so that it keeps them: those on screen, and those an image export needs.
+  const keepFonts = () => setTimeout(() => {
+    if (board) fontsFor(board, drawBoard(board)).catch(() => {});
+    for (const r of performance.getEntriesByType('resource')) if (/^https:\/\/fonts\./.test(r.name)) fetch(r.name).catch(() => {});
+  }, 1000);
+  if (navigator.serviceWorker.controller) keepFonts(); else navigator.serviceWorker.addEventListener('controllerchange', keepFonts, { once: true });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 // A second tab picks up what was saved in the first, instead of overwriting it later.
 tabs.onmessage = async () => {
