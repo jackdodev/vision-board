@@ -25,7 +25,7 @@ async function save() {
   if (!board || !unsaved) return;
   unsaved = false;
   const t = editing && typed(); // words still being typed are saved too
-  const b = t?.trim() ? patched(board, editing, { text: t }) : board;
+  const b = t?.trim() ? patched(board, editing, { text: t, wrap: true }) : board;
   try { await store('readwrite', s => s.put({ ...b, updated: Date.now() })); tabs.postMessage('saved'); if (!unsaved) $('status').textContent = 'Saved in this browser'; }
   catch { unsaved = true; $('status').textContent = 'Not saved'; toast('This browser could not save the board. Use Backup to keep a copy.'); }
 }
@@ -344,9 +344,18 @@ for (const on of [host, box]) on.addEventListener('dblclick', e => {
   if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
   if (it?.type === 'text') startEditing();
 });
-// A line that gets too long for the board goes on to the next one. Cut-out letters would break inside a word.
-const lineLimit = () => Math.round(board.w * .9);
-const canWrap = it => !it.w && it.dir === 'across' && it.style !== 'cutout';
+// While typing, the box is kept as wide as its lines will be.
+function typingWidth(it) {
+  const box = drawn.get(it.id).node.querySelector('.words'), t = typed(), lines = breakLines(t);
+  box.style.maxWidth = '';
+  box.style.whiteSpace = '';
+  if (!wraps({ ...it, wrap: true }) || lines === t) return;
+  const cs = getComputedStyle(box), edge = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+  ruler.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const wide = Math.max(...lines.split('\n').map(l => ruler.measureText(l).width + splitChars(l).length * it.gap));
+  box.style.whiteSpace = 'pre-wrap';
+  box.style.maxWidth = Math.ceil(wide + edge) + 1 + 'px';
+}
 function startEditing() {
   const it = current();
   if (it.style === 'cutout' || it.dir === 'curve') { const t = panel.querySelector('textarea'); t.focus(); t.select(); return; }
@@ -354,18 +363,19 @@ function startEditing() {
   editing = it.id;
   n.classList.add('editing');
   w.contentEditable = 'plaintext-only';
-  if (canWrap(it)) { w.style.whiteSpace = 'pre-wrap'; w.style.maxWidth = Math.max(lineLimit(), sizeOf(it)[0]) + 'px'; }
+  w.textContent = it.text; // without the line breaks that are only drawn
+  typingWidth(it);
   w.focus();
   getSelection().selectAllChildren(w);
   w.onblur = stopEditing;
-  w.oninput = saveSoon;
+  w.oninput = () => { typingWidth(it); saveSoon(); };
   drawBox();
 }
 const typed = () => drawn.get(editing).node.querySelector('[contenteditable]').innerText.replace(/\n$/, '');
 function stopEditing() {
   if (!editing) return;
   const id = editing, d = drawn.get(id);
-  const t = typed(), wide = d.node.querySelector('.words').offsetWidth;
+  const t = typed();
   editing = null;
   node.scrollLeft = node.scrollTop = 0; // the browser moves the board's contents to follow the cursor
   d.node.querySelector('[contenteditable]').onblur = null;
@@ -374,7 +384,7 @@ function stopEditing() {
   if (!t.trim()) { if (sel === id) sel = null; change({ ...board, items: board.items.filter(i => i !== it) }); }
   else if (t !== it.text) {
     // Typing often ends with a click in the panel. Rebuilding the panel here would swallow that click.
-    change(patched(board, id, { text: t, ...(canWrap(it) && wide >= lineLimit() ? { w: wide } : {}) }), '', true);
+    change(patched(board, id, { text: t, wrap: true }), '', true);
     const f = panel.querySelector('textarea');
     if (f) f.value = t;
   } else { draw(); saveSoon(); }
@@ -509,15 +519,9 @@ function picPanel(it) {
     head('Crop and angle'), slider('Zoom', it.zoom, 1, 4, .05, live('zoom')), slider('Left–right', it.px, 0, 100, 1, live('px')), slider('Up–down', it.py, 0, 100, 1, live('py')), slider('Angle', it.r, -180, 180, 1, live('r')),
     ...common()];
 }
-function writeWords(t) {
-  const before = sizeOf(current())[0];
-  live('text')(t);
-  const it = current();
-  if (canWrap(it) && before < lineLimit() && sizeOf(it)[0] > lineLimit()) edit({ w: lineLimit() }, 'text', true);
-}
 function textPanel(it) {
   const curve = it.dir === 'curve';
-  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, writeWords),
+  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, t => edit({ text: t, wrap: true }, 'text', true)),
     ...choice('Direction', { across: 'Across', up: 'Up', down: 'Down', stack: 'Stacked', curve: 'Curved' }, it.dir, k => edit({ dir: k })),
     ...(curve ? [slider('Bend', it.curve, -100, 100, 1, live('curve'))] : []),
     ...choice('Written on', { none: 'Nothing', label: 'Label', hi: 'Highlighter', note: 'Sticky note', torn: 'Torn paper', ...(curve ? {} : { cutout: 'Cut-out letters' }) }, it.style, k => edit({ style: k })),
@@ -668,7 +672,7 @@ function clean(d) {
     return o;
   };
   const items = b.items.filter(v => v && typeof v === 'object').map(v => {
-    if (v.type === 'text') return { ...like(v, text('', 0, 0, 40)), w: num(v.w, 20, 5000, null) };
+    if (v.type === 'text') return { ...like(v, text('', 0, 0, 40, { wrap: false })), w: num(v.w, 20, 5000, null) };
     if (v.type === 'mark') return like(v, mark('star', 0, 0, 100, 100, '#c8321f'));
     const p = like(v, pic('sea', 0, 0, 300, 300));
     return p.src.startsWith('data:image/') ? p : { ...p, src: scene('sea') };

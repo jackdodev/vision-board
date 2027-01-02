@@ -2,7 +2,7 @@
 let nextId = 0;
 const newId = () => Date.now().toString(36) + (nextId++).toString(36) + Math.random().toString(36).slice(2, 6);
 const pic = (kind, x, y, w, h, r = 0, more = {}) => ({ id: newId(), type: 'pic', src: scene(kind), x, y, w, h, r, frame: 'none', fix: 'none', fixColor: '#e8d9a8', look: 'none', zoom: 1, px: 50, py: 50, cap: '', capFont: 'Caveat', shadow: true, ...more });
-const text = (t, x, y, size, more = {}) => ({ id: newId(), type: 'text', text: t, x, y, w: null, size, r: 0, font: 'Playfair Display', color: '#1f1d1a', back: '#ffe27a', dir: 'across', style: 'none', bold: false, italic: false, outline: false, align: 'center', gap: 0, line: 1.15, curve: 40, ...more });
+const text = (t, x, y, size, more = {}) => ({ id: newId(), type: 'text', text: t, x, y, w: null, size, r: 0, font: 'Playfair Display', color: '#1f1d1a', back: '#ffe27a', dir: 'across', style: 'none', bold: false, italic: false, outline: false, align: 'center', gap: 0, line: 1.15, curve: 40, wrap: true, ...more });
 const mark = (kind, x, y, w, h, color, r = 0) => ({ id: newId(), type: 'mark', kind, x, y, w, h, r, color });
 
 const now = new Date();
