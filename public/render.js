@@ -140,11 +140,17 @@ function drawItem(it) {
   else { node.style.color = it.color; node.innerHTML = stickerSvg(it.kind); }
   return node;
 }
+const painted = new WeakMap(); // board node -> its background picture
 function paintBoard(node, b) {
   node.className = 'board b-' + b.pattern;
   node.style.width = b.w + 'px';
   node.style.height = b.h + 'px';
   node.style.backgroundColor = b.bg;
+  if (!b.photo) { painted.delete(node); node.style.removeProperty('--photo'); return; }
+  node.className = 'board b-photo';
+  node.style.setProperty('--veil', b.bg + Math.round((b.fade || 0) * 2.55).toString(16).padStart(2, '0'));
+  if (painted.get(node) !== b.photo) node.style.setProperty('--photo', `url("${b.photo}")`); // long, so only when it is another picture
+  painted.set(node, b.photo);
 }
 function drawBoard(b) {
   const node = el('div');
