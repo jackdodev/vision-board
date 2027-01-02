@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const box = $('box'), sheet = $('sheet'), host = $('boardHost'), stage = $('stage'), panel = $('panel');
 let board = null, node = null, sel = null, tab = 'board', editing = null;
-let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false, dropDrag = null, framing = null; // framing: the piece whose picture is being moved inside its frame
+let past = [], future = [], lastKey = '', lastAt = 0, zoom = 1, fitted = true, replaceId = null, dragging = false, dropDrag = null, held = null, framing = null; // held: the piece picked from the list, which can be dragged even under another; framing: the piece whose picture is being moved inside its frame
 const drawn = new Map(); // id -> { it, node }
 
 // ---- Storage: boards live in this browser (IndexedDB)
@@ -84,7 +84,9 @@ function select(id) {
   stopEditing();
   const was = current();
   if (was?.type === 'text' && !was.text.trim()) { sel = null; change({ ...board, items: board.items.filter(i => i !== was) }); } // no invisible pieces
-  sel = id; lastKey = ''; drawBox(); drawPanel();
+  const back = !id && held;
+  sel = id; held = null; lastKey = ''; drawBox(); drawPanel();
+  if (back) panel.querySelector(`[data-piece="${back}"]`)?.focus(); // to carry on down the list
 }
 
 // ---- Drawing
@@ -115,6 +117,7 @@ function drawBox() {
   // A tiny piece gets a roomier box without side handles, so there is somewhere to hold it.
   const [w, h] = sizeOf(it).map(v => v * zoom), small = Math.min(w, h) < 64, room = v => small ? Math.max(64, v) : v;
   box.classList.toggle('small', small);
+  box.classList.toggle('held', held === sel);
   box.style.cssText = `left:${it.x * zoom}px;top:${it.y * zoom}px;width:${room(w)}px;height:${room(h)}px;transform:translate(-50%,-50%) rotate(${it.r}deg)`;
   const hs = ['nw', 'ne', 'sw', 'se', 'rot', ...(small ? [] : it.type !== 'text' ? ['n', 's', 'e', 'w'] : it.dir === 'across' ? ['e', 'w'] : [])];
   if (box.dataset.hs !== hs.join()) {
@@ -522,7 +525,27 @@ function addPanel() {
     ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
     ...choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k })),
     ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => reshape(...SIZES[k])), head(''), el('p', '', ['Changing the shape spreads the pieces out again and keeps them on the board. They get a little smaller on a narrow one.']),
+    ...pieceList(),
     head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })]), ...installPart()];
+}
+// All pieces in a list: reaches those hidden under others, and works from the keyboard
+const KINDS = { pic: 'Picture', text: 'Words', mark: 'Sticker' };
+function pieceRow(it) {
+  const thumb = el('span', 'thumb');
+  if (it.type === 'pic') { const i = el('img'); i.src = it.src; i.alt = ''; thumb.append(i); }
+  else if (it.type === 'mark') { thumb.innerHTML = stickerSvg(it.kind); thumb.style.color = it.color; }
+  else { thumb.textContent = 'Aa'; thumb.style.fontFamily = `"${it.font}"`; }
+  const words = (it.type === 'text' ? it.text : it.type === 'mark' ? it.kind : it.frame === 'polaroid' ? it.cap : '').replace(/\s+/g, ' ').trim();
+  const b = button('', () => { select(it.id); held = it.id; drawBox(); panel.scrollTop = 0; });
+  b.dataset.piece = it.id;
+  b.append(thumb, el('span', 'what', [words || KINDS[it.type]]));
+  b.setAttribute('aria-label', KINDS[it.type] + (words ? ': ' + words : ''));
+  return b;
+}
+function pieceList() {
+  if (!board.items.length) return [];
+  return [head('All pieces, front to back'), el('div', 'pieces', [...board.items].reverse().map(pieceRow)),
+    el('p', 'under', ['Pick one here if another piece covers it. You can then drag it, or bring it to the front.'])];
 }
 let panelFor = '';
 function drawPanel() {
