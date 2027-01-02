@@ -344,6 +344,9 @@ for (const on of [host, box]) on.addEventListener('dblclick', e => {
   if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
   if (it?.type === 'text') startEditing();
 });
+// A line that gets too long for the board goes on to the next one. Cut-out letters would break inside a word.
+const lineLimit = () => Math.round(board.w * .9);
+const canWrap = it => !it.w && it.dir === 'across' && it.style !== 'cutout';
 function startEditing() {
   const it = current();
   if (it.style === 'cutout' || it.dir === 'curve') { const t = panel.querySelector('textarea'); t.focus(); t.select(); return; }
@@ -351,6 +354,7 @@ function startEditing() {
   editing = it.id;
   n.classList.add('editing');
   w.contentEditable = 'plaintext-only';
+  if (canWrap(it)) { w.style.whiteSpace = 'pre-wrap'; w.style.maxWidth = Math.max(lineLimit(), sizeOf(it)[0]) + 'px'; }
   w.focus();
   getSelection().selectAllChildren(w);
   w.onblur = stopEditing;
@@ -361,15 +365,16 @@ const typed = () => drawn.get(editing).node.querySelector('[contenteditable]').i
 function stopEditing() {
   if (!editing) return;
   const id = editing, d = drawn.get(id);
-  const t = typed();
+  const t = typed(), wide = d.node.querySelector('.words').offsetWidth;
   editing = null;
+  node.scrollLeft = node.scrollTop = 0; // the browser moves the board's contents to follow the cursor
   d.node.querySelector('[contenteditable]').onblur = null;
   drawn.set(id, { ...d, it: null }); // force a clean redraw
   const it = board.items.find(i => i.id === id);
   if (!t.trim()) { if (sel === id) sel = null; change({ ...board, items: board.items.filter(i => i !== it) }); }
   else if (t !== it.text) {
     // Typing often ends with a click in the panel. Rebuilding the panel here would swallow that click.
-    change(patched(board, id, { text: t }), '', true);
+    change(patched(board, id, { text: t, ...(canWrap(it) && wide >= lineLimit() ? { w: wide } : {}) }), '', true);
     const f = panel.querySelector('textarea');
     if (f) f.value = t;
   } else { draw(); saveSoon(); }
@@ -386,8 +391,16 @@ async function shrink(file, most = 1800) {
     const c = el('canvas');
     c.width = Math.round(iw * k); c.height = Math.round(ih * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return { src: c.toDataURL('image/webp', .88), ratio: iw / ih };
+    let src = c.toDataURL('image/webp', .88);
+    // Safari can't make WebP and hands back a PNG, which is several times larger for a photo.
+    if (!src.startsWith('data:image/webp') && !seeThrough(c)) src = c.toDataURL('image/jpeg', .88);
+    return { src, ratio: iw / ih };
   } finally { URL.revokeObjectURL(url); }
+}
+function seeThrough(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 255) return true;
+  return false;
 }
 // Pictures go into the given sample pieces first, keeping their frame and place. The rest become new pieces.
 async function addPictures(files, at, samples = []) {
@@ -496,9 +509,15 @@ function picPanel(it) {
     head('Crop and angle'), slider('Zoom', it.zoom, 1, 4, .05, live('zoom')), slider('Left–right', it.px, 0, 100, 1, live('px')), slider('Up–down', it.py, 0, 100, 1, live('py')), slider('Angle', it.r, -180, 180, 1, live('r')),
     ...common()];
 }
+function writeWords(t) {
+  const before = sizeOf(current())[0];
+  live('text')(t);
+  const it = current();
+  if (canWrap(it) && before < lineLimit() && sizeOf(it)[0] > lineLimit()) edit({ w: lineLimit() }, 'text', true);
+}
 function textPanel(it) {
   const curve = it.dir === 'curve';
-  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, live('text')),
+  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, writeWords),
     ...choice('Direction', { across: 'Across', up: 'Up', down: 'Down', stack: 'Stacked', curve: 'Curved' }, it.dir, k => edit({ dir: k })),
     ...(curve ? [slider('Bend', it.curve, -100, 100, 1, live('curve'))] : []),
     ...choice('Written on', { none: 'Nothing', label: 'Label', hi: 'Highlighter', note: 'Sticky note', torn: 'Torn paper', ...(curve ? {} : { cutout: 'Cut-out letters' }) }, it.style, k => edit({ style: k })),
@@ -597,6 +616,7 @@ $('png').onclick = async () => {
 addEventListener('keydown', e => {
   if (!board) return;
   if (viewing) { if (e.key === 'Escape') leaveView(); return; }
+  if (dragging) { if (e.key === 'Escape') dropDrag?.(); return; } // a piece being dragged is not in the history yet
   if (e.key === 'Escape') { if (editing) stopEditing(); else select(null); return; }
   if (typing()) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
