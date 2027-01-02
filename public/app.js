@@ -547,16 +547,36 @@ $('rail').onclick = e => { const t = e.target.dataset.add; if (t) { tab = t; sel
 $('undo').onclick = () => step(past, future);
 $('redo').onclick = () => step(future, past);
 $('name').oninput = e => change({ ...board, name: e.target.value }, 'name', true);
+const fileName = ext => (board.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'vision board') + ext;
 const download = (blob, ext) => {
   const a = el('a'); a.href = URL.createObjectURL(blob);
-  a.download = (board.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'vision board') + ext;
+  a.download = fileName(ext);
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 };
 $('backup').onclick = () => { stopEditing(); download(new Blob([JSON.stringify({ kind: 'vision-board', board })], { type: 'application/json' }), '.json'); };
+// On a phone a download ends up among the files. The share sheet can put it in the photos or send it.
+// Sharing has to start from a tap, and making the image takes too long for that, so there is a second button.
+const ready = $('ready');
+function handOver(blob) {
+  const file = new File([blob], fileName('.png'), { type: 'image/png' });
+  if (!matchMedia('(pointer:coarse)').matches || !navigator.canShare?.({ files: [file] })) return download(blob, '.png');
+  const img = ready.querySelector('img'), note = ready.querySelector('p');
+  img.src = URL.createObjectURL(blob); note.textContent = '';
+  $('share').onclick = async () => {
+    try { await navigator.share({ files: [file] }); ready.close(); }
+    catch (err) { if (err.name !== 'AbortError') note.textContent = 'Sharing did not work here. Download the file instead.'; }
+  };
+  $('keep').onclick = () => { download(blob, '.png'); ready.close(); };
+  ready.onclose = () => { URL.revokeObjectURL(img.src); img.removeAttribute('src'); };
+  ready.showModal();
+}
+$('shut').onclick = () => ready.close();
+// Keys and pasting must not change the board behind it.
+for (const t of ['keydown', 'paste']) addEventListener(t, e => { if (ready.open) e.stopImmediatePropagation(); }, true);
 $('png').onclick = async () => {
   stopEditing();
   const b = $('png'), label = [...b.childNodes]; b.disabled = true; b.textContent = 'Making image';
-  try { download(await boardToPng(board), '.png'); }
+  try { handOver(await boardToPng(board)); }
   catch (err) { console.error(err); toast('The image could not be made. Check your internet connection (fonts are needed) and try again.'); }
   b.disabled = false; b.replaceChildren(...label);
 };
