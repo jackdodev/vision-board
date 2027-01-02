@@ -51,6 +51,13 @@ button.main:hover{background:#b93515}
 #panel p{margin:0 0 12px;color:var(--soft);font-size:15px}
 #panel textarea,#panel input[type=text]{width:100%;border:1px solid #9aa8a3;border-radius:8px;padding:8px 10px}
 #panel textarea{min-height:76px;resize:vertical}
+#ready{width:min(420px,92vw);max-height:92dvh;border:0;border-radius:12px;padding:16px;color:var(--ink)}
+#ready[open]{display:grid;gap:8px}
+#ready::backdrop{background:#0009}
+#ready h2{font-size:18px;margin:0}
+#ready img{display:block;margin:auto;max-width:100%;max-height:min(44dvh,calc(92dvh - 232px));box-shadow:0 2px 10px #0004}
+#ready p{margin:0;color:var(--soft);font-size:15px}
+#ready p:empty{display:none}
 .row{display:flex;flex-wrap:wrap;gap:6px}
 #panel .row button{min-height:36px;padding:0 10px;font-size:14px;font-weight:500}
 .row button.on{background:var(--ink);border-color:var(--ink);color:#fff}
