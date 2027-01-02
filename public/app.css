@@ -66,6 +66,7 @@ button.main:hover{background:#b93515}
 .sw input{width:44px;height:34px;padding:2px;border:1px solid var(--line);border-radius:8px;background:#fff}
 .slide{display:grid;grid-template-columns:86px 1fr 44px;gap:8px;align-items:center;font-size:14px;min-height:36px}
 .slide input{width:100%;accent-color:var(--ink)}
+#panel .count{margin:2px 0 0;font-size:13px;text-align:right}
 .slide output{text-align:right;font-variant-numeric:tabular-nums}
 .pics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .pics button{aspect-ratio:1;padding:8px;min-height:0}
