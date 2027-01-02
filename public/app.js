@@ -376,13 +376,13 @@ function stopEditing() {
 }
 
 // ---- Pictures
-async function shrink(file) {
+async function shrink(file, most = 1800) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const iw = img.naturalWidth || 800, ih = img.naturalHeight || 800, k = Math.min(1, 1800 / Math.max(iw, ih));
+    const iw = img.naturalWidth || 800, ih = img.naturalHeight || 800, k = Math.min(1, most / Math.max(iw, ih));
     const c = el('canvas');
     c.width = Math.round(iw * k); c.height = Math.round(ih * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
@@ -416,6 +416,14 @@ async function addPictures(files, at, samples = []) {
   if (done) $('toast').hidden = true;
   if (failed) toast(`${failed} file${failed > 1 ? 's' : ''} could not be opened as a picture. Try JPG, PNG or WebP.`);
 }
+$('backFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const { src } = await shrink(f, 2400);
+    change({ ...board, photo: src, fade: board.photo ? board.fade : 30 });
+  } catch { toast('That file could not be opened as a picture. Try JPG, PNG or WebP.'); }
+};
 let fillSamples = false;
 const sampleIds = () => board.items.filter(isSample).map(i => i.id);
 $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addPictures(f, null, fillSamples && !replaceId ? sampleIds() : []); };
@@ -507,6 +515,11 @@ function textPanel(it) {
 function markPanel(it) {
   return [el('h2', '', ['Sticker']), ...color('Colour', it.color, (c, l) => edit({ color: c }, 'color', l)), head('Angle'), slider('Angle', it.r, -180, 180, 1, live('r')), ...common()];
 }
+function backPicture() {
+  return [head('Background picture'), slider('Fade', board.fade, 0, 90, 5, v => change({ ...board, fade: v }, 'fade', true)),
+    el('p', '', ['Fading mixes in the background colour, so your pieces stand out.']),
+    el('div', 'row', [button('Change picture', () => $('backFile').click()), button('Remove picture', () => change({ ...board, photo: '', fade: 0 }))])];
+}
 function addPanel() {
   if (tab === 'text') return [el('h2', '', ['Add words']), el('p', '', ['Click one, then double-click it on the board to type.']),
     el('div', 'row', [['Headline', 'Your headline', 100, {}], ['Handwritten', 'a little note', 64, { font: 'Caveat', bold: true }], ['Typewriter label', 'my goal', 40, { font: 'Special Elite', style: 'label' }], ['Sticky note', 'remember\nthis', 44, { font: 'Nanum Pen Script', style: 'note' }], ['Torn paper', 'one day', 60, { font: 'Special Elite', style: 'torn', back: '#ead2a8' }], ['Cut-out letters', 'DREAM BIG', 90, { style: 'cutout' }], ['Sideways', 'GO FURTHER', 110, { font: 'Anton', dir: 'up' }], ['Curved', 'good things are coming', 54, { font: 'Dancing Script', bold: true, dir: 'curve' }], ['Outline', YEAR, 170, { font: 'Abril Fatface', outline: true }], ['Highlighter', 'say yes first', 50, { font: 'Montserrat', bold: true, style: 'hi' }]].map(([n, t, s, m]) => button(n, () => add(text(t, ...middle(), s, m)))))];
@@ -520,7 +533,8 @@ function addPanel() {
   const size = Object.keys(SIZES).find(k => SIZES[k][0] === board.w && SIZES[k][1] === board.h);
   return [el('h2', '', ['Board']), el('p', '', ['Click a piece to change it. Double-click a picture to swap in your own, or words to retype them.']),
     ...color('Background', board.bg, (c, l) => change({ ...board, bg: c }, 'bg', l)),
-    ...choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k })),
+    ...(board.photo ? backPicture() : choice('Paper', { plain: 'Plain', grid: 'Grid', dots: 'Dots', lines: 'Lined', cork: 'Cork', glow: 'Soft light' }, board.pattern, k => change({ ...board, pattern: k }))),
+    ...(board.photo ? [] : [button('Use a picture as background', () => $('backFile').click(), 'wide below')]),
     ...choice('Shape', Object.fromEntries(Object.keys(SIZES).map(k => [k, k])), size, k => reshape(...SIZES[k])), head(''), el('p', '', ['Changing the shape spreads the pieces out again and keeps them on the board. They get a little smaller on a narrow one.']),
     head('Whole board'), el('div', 'row', [button('Open a backup', () => $('copyFile').click()), button('Clear board', () => { change({ ...board, items: [] }); toast('Board cleared. Undo brings it back.'); })]), ...installPart()];
 }
@@ -619,7 +633,8 @@ function clean(d) {
     const p = like(v, pic('sea', 0, 0, 300, 300));
     return p.src.startsWith('data:image/') ? p : { ...p, src: scene('sea') };
   });
-  return { id: board.id, name: String(b.name || 'Vision board').slice(0, 60), w: num(b.w, 200, 4000, 1600), h: num(b.h, 200, 4000, 1000), bg: hex(b.bg, '#ffffff'), pattern: /^[a-z]+$/.test(b.pattern) ? b.pattern : 'plain', items };
+  return { id: board.id, name: String(b.name || 'Vision board').slice(0, 60), w: num(b.w, 200, 4000, 1600), h: num(b.h, 200, 4000, 1000), bg: hex(b.bg, '#ffffff'), pattern: /^[a-z]+$/.test(b.pattern) ? b.pattern : 'plain',
+    ...(/^data:image\/[a-z+]+;base64,[a-z0-9+/=]+$/i.test(b.photo) ? { photo: b.photo, fade: num(b.fade, 0, 90, 30) } : {}), items };
 }
 $('copyFile').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
