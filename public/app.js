@@ -25,7 +25,7 @@ async function save() {
   if (!board || !unsaved) return;
   unsaved = false;
   const t = editing && typed(); // words still being typed are saved too
-  const b = t?.trim() ? patched(board, editing, { text: t, wrap: true }) : board;
+  const b = t?.trim() ? patched(board, editing, { text: t }) : board;
   try { await store('readwrite', s => s.put({ ...b, updated: Date.now() })); tabs.postMessage('saved'); if (!unsaved) $('status').textContent = 'Saved in this browser'; }
   catch { unsaved = true; $('status').textContent = 'Not saved'; toast('This browser could not save the board. Use Backup to keep a copy.'); }
 }
@@ -344,17 +344,41 @@ for (const on of [host, box]) on.addEventListener('dblclick', e => {
   if (it?.type === 'pic') { replaceId = it.id; $('file').multiple = false; $('file').click(); }
   if (it?.type === 'text') startEditing();
 });
-// While typing, the box is kept as wide as its lines will be.
-function typingWidth(it) {
-  const box = drawn.get(it.id).node.querySelector('.words'), t = typed(), lines = breakLines(t);
-  box.style.maxWidth = '';
-  box.style.whiteSpace = '';
-  if (!wraps({ ...it, wrap: true }) || lines === t) return;
-  const cs = getComputedStyle(box), edge = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-  ruler.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const wide = Math.max(...lines.split('\n').map(l => ruler.measureText(l).width + splitChars(l).length * it.gap));
-  box.style.whiteSpace = 'pre-wrap';
-  box.style.maxWidth = Math.ceil(wide + edge) + 1 + 'px';
+// A piece of words holds at most this many characters. A longer one from before stays, but can't grow.
+const MOST = 30;
+const tooLong = () => toast(`Words can be up to ${MOST} characters.`);
+const countOf = t => `${splitChars(t).length} of ${MOST} characters`;
+const shown = f => f.value ?? f.innerText.replace(/\n$/, '');
+function cursor(f) {
+  if (f.value !== undefined) return f.selectionEnd;
+  const r = getSelection().getRangeAt(0), upTo = r.cloneRange();
+  upTo.setStart(f, 0);
+  return upTo.toString().length;
+}
+function limit(f) {
+  let before = shown(f);
+  f.addEventListener('beforeinput', e => {
+    if (!e.inputType.startsWith('insert') || e.isComposing || e.inputType === 'insertCompositionText') return;
+    const text = /LineBreak|Paragraph/.test(e.inputType) ? '\n' : e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
+    const marked = f.value === undefined ? getSelection().toString() : f.value.slice(f.selectionStart, f.selectionEnd);
+    const room = Math.max(0, MOST - splitChars(shown(f)).length + splitChars(marked).length), chars = splitChars(text);
+    if (chars.length <= room) return;
+    e.preventDefault(); tooLong();
+    if (room) document.execCommand('insertText', false, chars.slice(0, room).join('')); // as much as fits
+  });
+  // Letters put together from several keys, such as Korean, and words from a phone's keyboard can't be stopped beforehand.
+  f.addEventListener('compositionstart', () => before = shown(f));
+  f.addEventListener('compositionend', () => {
+    const over = splitChars(shown(f)).length - Math.max(MOST, splitChars(before).length);
+    if (over <= 0) return;
+    // Take the extra letters off where they were typed, just before the cursor.
+    const at = cursor(f), head = splitChars(shown(f).slice(0, at)).slice(0, -over).join('');
+    const all = head + shown(f).slice(at);
+    if (f.value === undefined) { f.textContent = all; getSelection().setPosition(f.firstChild || f, head.length); }
+    else { f.value = all; f.setSelectionRange(head.length, head.length); }
+    tooLong();
+    f.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  });
 }
 function startEditing() {
   const it = current();
@@ -363,12 +387,11 @@ function startEditing() {
   editing = it.id;
   n.classList.add('editing');
   w.contentEditable = 'plaintext-only';
-  w.textContent = it.text; // without the line breaks that are only drawn
-  typingWidth(it);
+  limit(w);
   w.focus();
   getSelection().selectAllChildren(w);
   w.onblur = stopEditing;
-  w.oninput = () => { typingWidth(it); saveSoon(); };
+  w.oninput = () => { const c = panel.querySelector('.count'); if (c) c.textContent = countOf(typed()); saveSoon(); };
   drawBox();
 }
 const typed = () => drawn.get(editing).node.querySelector('[contenteditable]').innerText.replace(/\n$/, '');
@@ -384,7 +407,7 @@ function stopEditing() {
   if (!t.trim()) { if (sel === id) sel = null; change({ ...board, items: board.items.filter(i => i !== it) }); }
   else if (t !== it.text) {
     // Typing often ends with a click in the panel. Rebuilding the panel here would swallow that click.
-    change(patched(board, id, { text: t, wrap: true }), '', true);
+    change(patched(board, id, { text: t }), '', true);
     const f = panel.querySelector('textarea');
     if (f) f.value = t;
   } else { draw(); saveSoon(); }
@@ -468,7 +491,11 @@ addEventListener('paste', e => {
   if (!board || viewing || typing()) return;
   const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')), t = e.clipboardData.getData('text/plain').trim();
   replaceId = null;
-  if (f.length) addPictures(f); else if (t) add(text(t, ...middle(), 48, t.length > 30 ? { w: 600 } : {}));
+  if (f.length) addPictures(f); else if (t) {
+    const chars = splitChars(t);
+    add(text(chars.slice(0, MOST).join('').trim(), ...middle(), 48));
+    if (chars.length > MOST) tooLong();
+  }
 });
 
 // ---- Options panel
@@ -519,9 +546,15 @@ function picPanel(it) {
     head('Crop and angle'), slider('Zoom', it.zoom, 1, 4, .05, live('zoom')), slider('Left–right', it.px, 0, 100, 1, live('px')), slider('Up–down', it.py, 0, 100, 1, live('py')), slider('Angle', it.r, -180, 180, 1, live('r')),
     ...common()];
 }
+function wordsField(it) {
+  const count = el('p', 'count', [countOf(it.text)]);
+  const f = field('textarea', 'Words', it.text, t => { count.textContent = countOf(t); edit({ text: t }, 'text', true); });
+  limit(f);
+  return [f, count];
+}
 function textPanel(it) {
   const curve = it.dir === 'curve';
-  return [el('h2', '', ['Words']), field('textarea', 'Words', it.text, t => edit({ text: t, wrap: true }, 'text', true)),
+  return [el('h2', '', ['Words']), ...wordsField(it),
     ...choice('Direction', { across: 'Across', up: 'Up', down: 'Down', stack: 'Stacked', curve: 'Curved' }, it.dir, k => edit({ dir: k })),
     ...(curve ? [slider('Bend', it.curve, -100, 100, 1, live('curve'))] : []),
     ...choice('Written on', { none: 'Nothing', label: 'Label', hi: 'Highlighter', note: 'Sticky note', torn: 'Torn paper', ...(curve ? {} : { cutout: 'Cut-out letters' }) }, it.style, k => edit({ style: k })),
@@ -672,7 +705,7 @@ function clean(d) {
     return o;
   };
   const items = b.items.filter(v => v && typeof v === 'object').map(v => {
-    if (v.type === 'text') return { ...like(v, text('', 0, 0, 40, { wrap: false })), w: num(v.w, 20, 5000, null) };
+    if (v.type === 'text') return { ...like(v, text('', 0, 0, 40)), w: num(v.w, 20, 5000, null) };
     if (v.type === 'mark') return like(v, mark('star', 0, 0, 100, 100, '#c8321f'));
     const p = like(v, pic('sea', 0, 0, 300, 300));
     return p.src.startsWith('data:image/') ? p : { ...p, src: scene('sea') };

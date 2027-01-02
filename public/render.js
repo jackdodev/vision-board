@@ -55,24 +55,7 @@ function placeOnCurve(box, it) {
   box.append(inner);
 }
 
-// Lines hold at most this many characters, unless the piece was given a width. The text itself stays as typed.
-const LINE = 30;
-function breakLines(text) {
-  return text.split('\n').flatMap(line => {
-    const out = [];
-    let left = splitChars(line);
-    while (left.length > LINE) {
-      const space = left.slice(0, LINE + 1).findLastIndex(c => /\s/.test(c)); // no space: cut the long word
-      out.push(left.slice(0, space > 0 ? space : LINE).join(''));
-      left = left.slice(space > 0 ? space + 1 : LINE);
-    }
-    return left.length || !out.length ? [...out, left.join('')] : out;
-  }).join('\n');
-}
-const wraps = it => it.wrap && !it.w && it.dir === 'across';
-
 function drawWords(node, it) {
-  const words = wraps(it) ? breakLines(it.text) : it.text;
   const box = el('div', `words s-${it.style} d-${it.dir}`);
   const s = box.style;
   s.fontFamily = `"${it.font}", "Gowun Batang", serif`;
@@ -92,7 +75,7 @@ function drawWords(node, it) {
   else if (it.style === 'cutout') {
     const rnd = seeded(it.id);
     let last = -1;
-    for (const c of splitChars(words)) {
+    for (const c of splitChars(it.text)) {
       if (/\s/.test(c)) { box.append(c); continue; }
       let k = Math.floor(rnd() * CUTS.length);
       if (k === last) k = (k + 1) % CUTS.length;
@@ -101,8 +84,8 @@ function drawWords(node, it) {
       cut.style.cssText = `font-family:"${font}","Black Han Sans",sans-serif;font-weight:${ONE_WEIGHT.has(font) ? 400 : 700};color:${ink};background:${paper};transform:rotate(${(rnd() * 14 - 7).toFixed(1)}deg);font-size:${(.85 + rnd() * .3).toFixed(2)}em`;
       box.append(cut);
     }
-  } else if (it.style === 'hi') box.append(el('span', 'hi', [words]));
-  else box.textContent = words;
+  } else if (it.style === 'hi') box.append(el('span', 'hi', [it.text]));
+  else box.textContent = it.text;
   if (it.style === 'torn') { s.clipPath = tornEdge(it.id); node.classList.add('shadow'); }
   if (it.style === 'note') node.classList.add('shadow');
   node.append(box);
